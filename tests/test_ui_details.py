@@ -462,7 +462,8 @@ class DetailsWindowTests(unittest.TestCase):
         self.assertNotIn("audio_index", self.app.play.call_args.kwargs)
         self.app.dialog.select.return_value = 1
         window.onClick(ui_details.AUDIO)
-        self.assertEqual(self.app.dialog.select.call_args.args, ("Audio", ["English · AC3 · 5.1", "Japanese · AAC · Stereo"]))
+        self.assertEqual(self.app.dialog.select.call_args.args, (
+            "Audio", ["English · AC3 · 5.1", "Japanese · AAC · Stereo", "Reset to automatic"]))
         self.assertEqual(self.app.dialog.select.call_args.kwargs, {"preselect": 0})
         self.assertEqual(self.app.remember_audio.call_args.args[2], 1)
         self.assertEqual(window.hint(ui_details.AUDIO), "Audio: Japanese · AAC · Stereo")
@@ -475,6 +476,36 @@ class DetailsWindowTests(unittest.TestCase):
         window.onInit()
         self.assertNotIn(ui_details.AUDIO, window.focusable_buttons)
         self.assertEqual(window.properties["silo.has_audio_choice"], "")
+
+    def test_audio_change_updates_auto_subtitles_and_reset_reads_the_server_default(self):
+        item = self.subtitled_item(multiple=False)
+        item["versions"][0]["audio_tracks"] = [{"language": "jpn"}, {"language": "eng"}]
+        self.app.audio_default.return_value = (0, "ja")
+        self.app.subtitle_default.side_effect = [(1, "auto"), (None, "auto"), (1, "auto")]
+        self.app.refresh_item.return_value = item
+        window = self.window(item)
+        window.onInit()
+        self.app.dialog.select.return_value = 1
+        window.onClick(ui_details.AUDIO)
+        self.assertEqual(self.app.subtitle_default.call_args.kwargs["audio_index"], 1)
+        self.assertIsNone(window.subtitle_index)
+        self.app.dialog.select.return_value = 2
+        window.onClick(ui_details.AUDIO)
+        self.app.reset_audio.assert_called_once_with(item)
+        self.app.refresh_item.assert_called_once_with(item, "file-a")
+        self.assertEqual((window.audio_source, window.audio_index, window.subtitle_index), ("auto", 0, 1))
+
+    def test_audio_change_preserves_an_explicit_subtitle_pick(self):
+        item = self.subtitled_item(multiple=False)
+        item["versions"][0]["audio_tracks"] = [{"language": "jpn"}, {"language": "eng"}]
+        self.app.subtitle_default.return_value = (None, "auto")
+        window = self.window(item)
+        window.onInit()
+        self.app.choose_subtitle.return_value = 1
+        window.onClick(ui_details.SUBTITLES)
+        self.app.dialog.select.return_value = 1
+        window.onClick(ui_details.AUDIO)
+        self.assertEqual((window.subtitle_index, window.subtitle_source), (1, "picked"))
 
     def test_long_synopsis_offers_read_more_above_the_buttons(self):
         movie = movie_item()

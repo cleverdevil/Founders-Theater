@@ -787,10 +787,13 @@ class Application:
         # Missing controller results and stale caches must never trigger networking.
         return deepcopy(item)
 
-    def _cache_playback_item(self, item, file_id, result):
+    def _cache_playback_item(self, item, file_id, result, audio_index=None):
         detail = deepcopy(item)
         detail["file_id"] = file_id
-        version = default_version(item, preferred_file_id=file_id)
+        version = default_version(detail, preferred_file_id=file_id)
+        if version and audio_index is not None and audio_index != version.get("effective_audio_track_index"):
+            version["effective_audio_track_index"] = audio_index
+            version.pop("effective_audio_language", None)  # Only valid for the previous track.
         if isinstance(result, dict) and result.get("has_sample") is True and not is_multipart(version):
             position = result.get("position_seconds")
             if (isinstance(position, (int, float)) and not isinstance(position, bool)
@@ -872,10 +875,18 @@ class Application:
         controller = PlaybackController(self.client, self.addon)
         controller.next_lookup, controller.image = self.next_episode, self.image
         controller.open_screen = self.open_screen
-        # A subtitle picked in the player menu is remembered like one picked on the details screen.
+        # Keep the post-playback detail and subtitle choices in sync with player menu picks.
+        picked_audio = None if audio_index is AUTO else options.get("audio_track_index")
+
+        def remember_audio(choice):
+            nonlocal picked_audio
+            index = self.remember_audio_language(selected_item, selected_version, choice)
+            if index is not None:
+                picked_audio = index
+
+        controller.remember_audio = remember_audio
         controller.remember_subtitle = lambda choice: self.remember_subtitle_language(
-            selected_item, selected_version, choice)
-        controller.remember_audio = lambda choice: self.remember_audio_language(selected_item, selected_version, choice)
+            selected_item, selected_version, choice, picked_audio)
         controller.subtitle_ai_enabled = self.subtitle_ai_enabled
         # The server admin's messages, pause, resume and stop while this plays.
         controller.control_lane = control_lane.start
@@ -890,7 +901,7 @@ class Application:
             controller.play(selected_item, start_position=start_position, file_id=file_id, options=options,
                             exact_start=start_at is not None, transition=transition, **party_args)
         finally:
-            self._cache_playback_item(selected_item, file_id, getattr(controller, "last_result", None))
+            self._cache_playback_item(selected_item, file_id, getattr(controller, "last_result", None), picked_audio)
             action = getattr(controller, "next_action", None)
             playing_next = (isinstance(action, dict) and action.get("stop") == "next" and bool(action.get("item"))
                             and auto_next)
@@ -998,35 +1009,44 @@ class Application:
             return False
         return True
 
-    def audio_default(self, item, version):
-        """(audio ordinal, its language): what the server will play, else the local rules."""
+    def audio_default(self, item, version, audio_index=None):
+        """Resolve the audio track and language for a manual pick, Silo's choice or the local fallback."""
         tracks = (version or {}).get("audio_tracks") or []
         effective = (version or {}).get("effective_audio_track_index")
-        if (isinstance(effective, int) and not isinstance(effective, bool) and 0 <= effective < len(tracks)
-                and isinstance(tracks[effective], dict)):
-            return effective, track_prefs.language(tracks[effective].get("language"))
+        for index in (audio_index, effective):
+            if (isinstance(index, int) and not isinstance(index, bool) and 0 <= index < len(tracks)
+                    and isinstance(tracks[index], dict)):
+                language = track_prefs.language(tracks[index].get("language"))
+                # Silo can infer the original language for its own untagged track.
+                if not language and index == effective and not isinstance(effective, bool):
+                    language = track_prefs.language(version.get("effective_audio_language"))
+                return index, language
         ordinal = track_prefs.match_audio(version, self._remembered(item, track_prefs.audio_choice_key(item)))
         if ordinal is None:
             return track_prefs.audio_default(version, self.profile)
         return ordinal, track_prefs.language(version["audio_tracks"][ordinal].get("language"))
 
     def remember_audio(self, item, version, ordinal):
-        """Keep an audio pick for this show (or movie) on the server; the profile's own pick resets it."""
-        automatic, _language = track_prefs.audio_default(version, self.profile)
-        body = None if ordinal == automatic else track_prefs.audio_pref_body(version, ordinal)
-        if ordinal != automatic and body is None:
+        """Save every explicit pick. The profile language can differ from Silo's automatic choice."""
+        body = track_prefs.audio_pref_body(version, ordinal)
+        if body is None:
             return
         key = track_prefs.audio_choice_key(item)
         if self._save_server_choice("audio", item, body):
             self._store_choice(item, None, key)
             return
-        track = ((version or {}).get("audio_tracks") or [])[ordinal] if body is not None else None
-        self._store_choice(item, None if body is None else {
+        track = version["audio_tracks"][ordinal]
+        self._store_choice(item, {
             "language": track_prefs.language(track.get("language")),
             "commentary": track_prefs.is_commentary(track)}, key)
 
+    def reset_audio(self, item):
+        """Return this movie or series to Silo's automatic audio selection."""
+        self._save_server_choice("audio", item, None)
+        self._store_choice(item, None, track_prefs.audio_choice_key(item))
+
     def remember_audio_language(self, item, version, choice):
-        """An audio pick from the player menu, where Kodi reports the stream's language."""
+        """Save a player menu pick by language and return its matching audio ordinal."""
         if not isinstance(choice, dict):
             return
         language = track_prefs.language(choice.get("language"))
@@ -1036,16 +1056,17 @@ class Application:
         ordinal = track_prefs.match_audio(version, {"language": language, "commentary": commentary})
         if ordinal is not None:
             self.remember_audio(item, version, ordinal)
+        return ordinal
 
-    def _profile_subtitle(self, item, version):
+    def _profile_subtitle(self, item, version, audio_index=None):
         """The profile's automatic subtitle, ignoring any choice saved for the series."""
-        _audio, audio_language = self.audio_default(item, version)
+        _audio, audio_language = self.audio_default(item, version, audio_index)
         automatic = track_prefs.auto_subtitle(version, self.profile, audio_language)
         return None if automatic in (None, track_prefs.OFF) else automatic
 
-    def subtitle_default(self, item, version):
+    def subtitle_default(self, item, version, audio_index=None):
         """(ordinal or None for Off, "remembered" | "auto"): what plays unless the viewer picks."""
-        _audio, audio_language = self.audio_default(item, version)
+        _audio, audio_language = self.audio_default(item, version, audio_index)
         server = track_prefs.server_subtitle_prefs(item)
         if server is not None:
             value = track_prefs.match_subtitle_signature(version, item.get("effective_subtitle_track_signature"))
@@ -1065,9 +1086,9 @@ class Application:
                 value, source = track_prefs.auto_subtitle(version, self.profile, audio_language), "auto"
         return (None if value in (None, track_prefs.OFF) else value), source
 
-    def remember_subtitle(self, item, version, ordinal):
+    def remember_subtitle(self, item, version, ordinal, audio_index=None):
         """Keep a subtitle pick for this show (or movie); the profile's own pick resets it to automatic."""
-        if ordinal == self._profile_subtitle(item, version):
+        if ordinal == self._profile_subtitle(item, version, audio_index):
             body = None
         else:
             body = track_prefs.subtitle_pref_body(version, ordinal)
@@ -1079,12 +1100,12 @@ class Application:
         self._store_choice(item, None if body is None else track_prefs.remembered_choice(
             track_prefs.track_at(version, ordinal) if ordinal is not None else None))
 
-    def remember_subtitle_language(self, item, version, choice):
+    def remember_subtitle_language(self, item, version, choice, audio_index=None):
         """A pick from the player menu, where Kodi only reports the stream language."""
         if not isinstance(choice, dict):
             return
         if choice.get("off"):
-            self.remember_subtitle(item, version, None)
+            self.remember_subtitle(item, version, None, audio_index)
             return
         language = track_prefs.language(choice.get("language"))
         if not language:
@@ -1092,23 +1113,19 @@ class Application:
         ordinal = track_prefs.match_choice(version, {"kind": "track", "language": language, "forced": False,
                                                      "hi": False, "external": False})
         if ordinal is not None and ordinal != track_prefs.OFF:
-            self.remember_subtitle(item, version, ordinal)
+            self.remember_subtitle(item, version, ordinal, audio_index)
         else:
             self._store_choice(item, {"kind": "track", "language": language, "forced": False, "hi": False,
                                       "external": False})
 
     def _track_options(self, options, item, version, subtitle_index, audio_index=AUTO):
-        """Audio (picked, else remembered, else the profile's language) and the subtitle to request."""
+        """Request audio and choose automatic subtitles against the track that will play."""
         options = dict(options)
-        tracks = (version or {}).get("audio_tracks") or []
-        if isinstance(audio_index, int) and not isinstance(audio_index, bool) and 0 <= audio_index < len(tracks):
-            audio = audio_index
-        else:
-            audio, _language = self.audio_default(item, version)
+        audio, _language = self.audio_default(item, version, audio_index)
         if audio is not None:
             options["audio_track_index"] = audio
         if subtitle_index is AUTO:
-            subtitle_index, _source = self.subtitle_default(item, version)
+            subtitle_index, _source = self.subtitle_default(item, version, audio)
         if isinstance(subtitle_index, int) and not isinstance(subtitle_index, bool) and subtitle_index >= 0:
             options["subtitle_track_index"] = subtitle_index
         else:

@@ -107,10 +107,64 @@ class ServerTrackPrefsTests(unittest.TestCase):
                                 "track_signature": {"language": "jpn", "channels": 6}})
         self.assertEqual(self.app._track_choices(), {self.app._track_scope(): {}})
 
-    def test_picking_the_profiles_audio_again_forgets_it_on_the_server(self):
-        self.app.remember_audio_language(self.episode, VERSION, {"language": "English"})
-        self.app.client.forget_track_pref.assert_called_once_with("audio", "series:1")
-        self.app.client.save_track_pref.assert_not_called()
+    def test_player_saves_the_english_dub_even_with_an_english_profile(self):
+        version = dict(VERSION, effective_audio_track_index=0, effective_audio_language="ja")
+        self.app.remember_audio_language(self.episode, version, {"language": "English"})
+        self.app.client.save_track_pref.assert_called_once()
+        kind, key, body = self.app.client.save_track_pref.call_args.args
+        self.assertEqual((kind, key, body["audio_track_index"], body["audio_language"]),
+                         ("audio", "series:1", 2, "eng"))
+        self.app.client.forget_track_pref.assert_not_called()
+
+    def test_returning_from_the_player_shows_the_dub_and_its_automatic_subtitles(self):
+        item = movie_item(0)
+        item["versions"][0].update(VERSION, effective_audio_track_index=0, effective_audio_language="ja")
+        with patch.object(application_module, "PlaybackController") as controller:
+            player = controller.return_value
+            player.next_action = None
+            player.play.side_effect = lambda *a, **kw: player.remember_audio({"language": "English"})
+            self.app.play(item, resume=False, fresh=True)
+        cached = self.app.item_after_playback(item, "file-a")
+        version = cached["versions"][0]
+        self.assertEqual(self.app.audio_default(cached, version), (2, "en"))
+        self.assertEqual(self.app.subtitle_default(cached, version), (2, "auto"))
+        self.assertEqual(item["versions"][0]["effective_audio_track_index"], 0)
+        self.app.client.item.assert_not_called()
+
+    def test_details_saves_a_dub_even_when_already_effective_until_reset(self):
+        movie = {"type": "movie", "content_id": "movie:1"}
+        for index in (0, 2):
+            version = dict(VERSION, effective_audio_track_index=index)
+            self.app.remember_audio(movie, version, 2)
+            self.app.client.save_track_pref.assert_called_once_with(
+                "audio", "movie:1", track_prefs.audio_pref_body(version, 2))
+            self.app.client.save_track_pref.reset_mock()
+        self.app.client.forget_track_pref.assert_not_called()
+        self.app.reset_audio(movie)
+        self.app.client.forget_track_pref.assert_called_once_with("audio", "movie:1")
+
+    def test_untagged_audio_uses_silos_language_for_automatic_subtitles(self):
+        item = dict(self.episode, effective_subtitle_mode="auto", effective_subtitle_language="en")
+        for track in ({}, {"language": "und"}):
+            version = dict(VERSION, audio_tracks=[track], effective_audio_track_index=0,
+                           effective_audio_language="en-US")
+            self.assertEqual(self.app.audio_default(item, version), (0, "en"))
+            self.assertEqual(self.app.subtitle_default(item, version), (2, "auto"))
+            options = self.app._track_options({}, item, version, application_module.AUTO)
+            self.assertEqual(options["subtitle_track_index"], 2)  # Forced only.
+            off = dict(item, effective_show_forced_subtitles=False)
+            self.assertTrue(self.app._track_options({}, off, version, application_module.AUTO)["subtitles_off"])
+            self.assertEqual(self.app.subtitle_default(item, dict(version, effective_audio_language="ja")), (1, "auto"))
+            self.assertEqual(self.app.subtitle_default(item, dict(version, effective_audio_language="")), (1, "auto"))
+
+    def test_auto_subtitles_follow_the_selected_track_only(self):
+        version = dict(VERSION, audio_tracks=[{}, {"language": "jpn"}, {}, {"language": "eng"}],
+                       effective_audio_track_index=0, effective_audio_language="en")
+        for audio, subtitle in ((0, 2), (1, 1), (2, 1), (3, 2)):
+            options = self.app._track_options({}, self.episode, version, application_module.AUTO, audio)
+            self.assertEqual((options["audio_track_index"], options["subtitle_track_index"]), (audio, subtitle))
+        manual = self.app._track_options({}, self.episode, version, 1, 3)
+        self.assertEqual(manual["subtitle_track_index"], 1)
 
     def test_subtitle_picks_save_track_off_and_auto(self):
         movie = {"content_id": "movie:1", "type": "movie", "versions": [VERSION]}
@@ -206,10 +260,13 @@ class ApplicationTrackTests(unittest.TestCase):
         options = self.app._track_options({}, next_episode, VERSION, application_module.AUTO)
         self.assertEqual((options["audio_track_index"], options["subtitle_track_index"]), (0, 1))
 
-    def test_picking_the_profiles_language_again_forgets_the_audio_pick(self):
+    def test_explicit_audio_is_remembered_locally_until_reset(self):
         self.app.remember_audio_language(self.episode, VERSION, {"language": "Japanese"})
         self.app.remember_audio_language(self.episode, VERSION, {"language": "English"})
+        self.app.profile["language"] = "ja"
         self.assertEqual(self.app.audio_default(self.episode, VERSION), (2, "en"))
+        self.app.reset_audio(self.episode)
+        self.assertEqual(self.app.audio_default(self.episode, VERSION), (0, "ja"))
         self.assertNotIn("audio:series:series:1", self.app._track_choices().get(self.app._track_scope()) or {})
 
     def test_a_stream_without_a_language_is_not_remembered(self):

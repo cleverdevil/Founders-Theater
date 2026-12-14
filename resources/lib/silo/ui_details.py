@@ -449,7 +449,7 @@ class DetailsWindow(xbmcgui.WindowXML):
                 version = default_version(target, preferred_file_id=self.selected_file_id)
                 remember = getattr(self.application, "remember_subtitle", None)
                 if callable(remember):
-                    self.application.guard(lambda: remember(target, version, chosen))
+                    self.application.guard(lambda: remember(target, version, chosen, audio_index=self.audio_index))
                 self.update_subtitle_selection()
                 self.setProperty("silo.hint", self.hint(SUBTITLES))
         elif control_id == NEXT_UP and self.item.get("play_content_id"):
@@ -595,12 +595,12 @@ class DetailsWindow(xbmcgui.WindowXML):
         version = default_version(self.target(), preferred_file_id=self.selected_file_id)
         return subtitle_choices(version)
 
-    def default_subtitle(self):
+    def default_subtitle(self, audio_index=None):
         """Start from the remembered choice or the profile's subtitle preferences."""
         target = self.target()
         version = default_version(target, preferred_file_id=self.selected_file_id)
         try:
-            index, source = self.application.subtitle_default(target, version)
+            index, source = self.application.subtitle_default(target, version, audio_index=audio_index)
         except (AttributeError, TypeError, ValueError):
             index, source = None, "auto"
         self.subtitle_index = index if isinstance(index, int) and not isinstance(index, bool) else None
@@ -648,15 +648,27 @@ class DetailsWindow(xbmcgui.WindowXML):
         choices = self.audio_options()
         indexes = [index for index, _label in choices]
         current = indexes.index(self.audio_index) if self.audio_index in indexes else 0
-        chosen = self.application.dialog.select("Audio", [label for _index, label in choices], preselect=current)
-        if not isinstance(chosen, int) or not 0 <= chosen < len(choices):
+        labels = [label for _index, label in choices] + ["Reset to automatic"]
+        chosen = self.application.dialog.select("Audio", labels, preselect=current)
+        if not isinstance(chosen, int) or not 0 <= chosen < len(labels):
             return
-        self.audio_index, self.audio_source = indexes[chosen], "picked"
         target = self.target()
-        version = default_version(target, preferred_file_id=self.selected_file_id)
-        remember = getattr(self.application, "remember_audio", None)
-        if callable(remember):
-            self.application.guard(lambda: remember(target, version, indexes[chosen]))
+        if chosen == len(choices):
+            self.application.reset_audio(target)
+            # The previous effective track includes the preference we just cleared.
+            updated = self.application.refresh_item(target, self.selected_file_id)
+            if self.plays_next_up():
+                self.next_up = updated
+            else:
+                self.item = updated
+            self.default_audio()
+        else:
+            self.audio_index, self.audio_source = indexes[chosen], "picked"
+            version = default_version(target, preferred_file_id=self.selected_file_id)
+            self.application.remember_audio(target, version, self.audio_index)
+        if self.subtitle_source != "picked":
+            self.default_subtitle(self.audio_index)
+            self.update_subtitle_selection()
         self.update_audio_selection()
         self.setProperty("silo.hint", self.hint(AUDIO))
 
