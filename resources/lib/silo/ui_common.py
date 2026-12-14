@@ -1,5 +1,6 @@
 """Kodi helpers shared by the Silo windows: actions, debouncing, card items."""
 
+from copy import copy
 import threading
 
 import xbmcgui
@@ -15,6 +16,65 @@ ACTION_SELECT = 7
 ACTION_MOUSE_MOVE = 107
 # Android waits about 150 ms after focus settles before swapping the hero.
 SETTLE_SECONDS = 0.15
+
+
+# A movie can request three optional rails while a grid is fetching its next page.
+_READ_SLOTS = threading.BoundedSemaphore(4)
+
+
+def background_client(client):
+    """Bind callbacks that can run later to the selected profile."""
+    return client.background_client() if hasattr(type(client), "background_client") else client
+
+
+class WindowReads:
+    """Run independent reads off the input thread. Serialize delivery and discard old results."""
+
+    def __init__(self):
+        self._delivery = threading.RLock()
+        self._generation = 0
+
+    def cancel(self):
+        with self._delivery:
+            self._generation += 1
+
+    def submit(self, application, read, display):
+        client = application.client
+        reader = background_client(client)
+        if reader is client:
+            # A client without a profile-bound copy cannot safely outlive this call.
+            try:
+                result = read(application)
+            except Exception:
+                result = None
+            display(result)
+            return
+        scoped = copy(application)
+        scoped.client = reader
+        generation = self._generation
+
+        def current():
+            return (generation == self._generation and application.client is client
+                    and scoped.client.scope_current())
+
+        def work():
+            try:
+                with _READ_SLOTS:
+                    if not current():
+                        return
+                    result = read(scoped)
+            except Exception:
+                result = None
+            with self._delivery:
+                if current():
+                    try:
+                        display(result)
+                    except RuntimeError:
+                        pass  # The window or profile closed.
+
+        worker = threading.Thread(target=work, name="silo-window-read", daemon=True)
+        worker.start()
+        return worker
 
 
 class Debouncer:

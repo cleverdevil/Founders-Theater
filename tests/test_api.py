@@ -6,6 +6,7 @@ from pathlib import Path
 import stat
 import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
@@ -54,6 +55,58 @@ def tokens(access="new-access", refresh="new-refresh"):
 class ClientTests(unittest.TestCase):
     def client(self, transport, store=None):
         return SiloClient(BASE, store if store is not None else credentials(), transport, clock=lambda: 100)
+
+    def capability(self, identity):
+        return response({"installation_id": identity, "allowed": True, "state": "available",
+                         "protocol_versions": [3], "deliveries": ["original_http"]})
+
+    def test_capability_cache_expires_and_is_bound_to_login_profile_and_pin(self):
+        transport = Transport(*(self.capability(i) for i in ("first", "expired", "profile", "pin", "login")))
+        client = self.client(transport)
+        with patch("silo.api.time.monotonic", return_value=100) as clock:
+            worker = client.warm_playback()
+            worker.join(2)
+            self.assertFalse(worker.is_alive())
+            clock.return_value += 599
+            self.assertEqual(client.playback_capability()["installation_id"], "first")
+            clock.return_value += 1
+            self.assertEqual(client.playback_capability()["installation_id"], "expired")
+            for key, value in (("profile_id", "profile"), ("profile_token", "pin"), ("auth_session_id", "login")):
+                client.store[key] = value
+                self.assertEqual(client.playback_capability()["installation_id"], value)
+        self.assertEqual(len(transport.calls), 5)
+
+    def test_failed_capabilities_and_refused_start_force_discovery(self):
+        transport = Transport(response({"allowed": False}), self.capability("old"),
+                              response({"detail": "Server changed"}, 422), self.capability("new"))
+        client = self.client(transport)
+        self.assertFalse(client.playback_capability()["allowed"])
+        self.assertEqual(client.playback_capability()["installation_id"], "old")
+        with self.assertRaises(ApiError):
+            client.request("POST", "/playback/start", {})
+        self.assertEqual(client.playback_capability()["installation_id"], "new")
+        self.assertEqual([call[0] for call in transport.calls], ["GET", "GET", "POST", "GET"])
+
+    def test_concurrent_play_does_not_wait_for_or_get_overwritten_by_warmup(self):
+        started, release = threading.Event(), threading.Event()
+
+        def discovery(*args):
+            if not started.is_set():
+                started.set()
+                release.wait(3)
+                return self.capability("old")
+            return self.capability("new")
+
+        client = self.client(discovery)
+        worker = client.warm_playback()
+        try:
+            self.assertTrue(started.wait(2))
+            self.assertEqual(client.playback_capability()["installation_id"], "new")
+            self.assertTrue(worker.is_alive())
+        finally:
+            release.set()
+            worker.join(2)
+        self.assertEqual(client.playback_capability()["installation_id"], "new")
 
     def test_device_name_and_platform_ride_with_the_device_id(self):
         # Silo's sessions and device list take both from these headers.

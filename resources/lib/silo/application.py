@@ -16,7 +16,7 @@ from .auth import AuthController, DeviceAuthCancelled, DeviceAuthExpired, NATIVE
 from .media import (available_versions, default_version, format_time, is_multipart, matching_version,
                     resume_position, version_label, version_name)
 from .playback import PlaybackController
-from . import control_lane, present, svc_browse, track_prefs
+from . import control_lane, media, present, svc_browse, track_prefs
 from .present import avatar_image, video_items
 from .settings import read_options
 from .storage import SessionStore, StorageError
@@ -350,6 +350,7 @@ class Application:
         from .recovery import start_recovery
 
         self.recovery_worker = start_recovery(self.client)
+        self.client.warm_playback()
 
     def _connect(self, server_url):
         version = "".join(char for char in str(self.addon.getAddonInfo("version")) if char in "0123456789.")[:24]
@@ -676,7 +677,7 @@ class Application:
             if section.get("section_type") == "collection_posters":
                 items = svc_browse.section_collections(section)
             else:
-                items = video_items(section.get("items"))
+                items = [media.in_library(item, section.get("library_id")) for item in video_items(section.get("items"))]
             if items:
                 result.append(dict(section, items=items))
         return result
@@ -700,13 +701,14 @@ class Application:
             query["cursor"] = cursor
         response = self.client.items(**query)
         page = response.get("page") or {}
-        return {"items": video_items(response.get("items")),
+        return {"items": [media.in_library(row, query.get("library_id")) for row in video_items(response.get("items"))],
                 "next_cursor": page.get("next_cursor") if page.get("has_more") else None,
                 "total": response.get("total")}
 
     def episodes(self, season):
-        response = self.client.episodes(season["content_id"])
-        return [dict(episode, type="episode") for episode in response.get("items", []) if isinstance(episode, dict)]
+        response = self.client.episodes(season["content_id"], **media.library_params(season))
+        return [media.in_library(dict(episode, type="episode"), season.get("_library_id") if episode.get("files") != [] else None)
+                for episode in response.get("items", []) if isinstance(episode, dict)]
 
     def similar(self, item):
         """Related titles; the row is optional, so any failure just hides it."""
@@ -722,21 +724,25 @@ class Application:
         content_id = item.get("play_content_id")
         if not content_id:
             return None
-        return self.play(self.client.item(content_id), fresh=True)
+        episode = media.in_library({"type": "episode", "content_id": content_id}, item.get("_library_id"))
+        return self.play(self.playback_item(episode), fresh=True)
 
     def play_card(self, card):
         """Play a card's title at once (a card menu's Play or Resume): resume a card that shows
         progress, as Android's Continue Watching does; otherwise Play's preferences decide."""
-        item = self.client.item(card_content_id(card))
+        item = self.playback_item(dict(card, content_id=card_content_id(card)))
         if not isinstance(item, dict):
             return None
         return self.play(item, resume=True if resume_position(card) > 0 else None, fresh=True)
 
     def open_item(self, card):
-        item = self.client.item(card_content_id(card))
-        children = self.client.children(item) if item.get("type") in ("series", "season") else []
+        item = media.catalog_detail(self.client, card_content_id(card), card)
+        children = self.client.children(item, **media.library_params(item)) if item.get("type") in ("series", "season") else []
         if isinstance(children, dict):
             children = children.get("items", [])
+        if item.get("_library_id"):
+            children = [media.in_library(row, item["_library_id"]) if row.get("files") != [] else row
+                        for row in children]
         window = DetailsWindow("SiloDetails.xml", self.addon.getAddonInfo("path"), "Default", "1080i")
         window.application, window.item, window.children = self, item, children
         theme = self.theme()
@@ -774,7 +780,25 @@ class Application:
 
     def refresh_item(self, item, file_id=None):
         params = {"file_id": file_id} if file_id is not None else {}
-        return self.client.item(item["content_id"], **params)
+        return media.catalog_detail(self.client, item["content_id"], item, **params)
+
+    def playback_item(self, item, file_id=None):
+        """Refresh progress and tracks without downloading the full details page on Play."""
+        params = media.library_params(item)
+        if file_id is not None:
+            params["file_id"] = file_id
+        if (item.get("type") in ("movie", "episode") and
+                (not item.get("_library_id") or available_versions(item))):
+            try:
+                watch = self.client.watch(item["content_id"], **params)
+            except ApiError as error:
+                if error.status not in (404, 405, 501):
+                    raise
+            else:
+                if isinstance(watch, dict) and watch.get("content_id") == item["content_id"] and isinstance(
+                        watch.get("versions"), list):
+                    return media.playback_detail(item, watch)
+        return self.refresh_item(item, file_id)
 
     def _playback_item_key(self, item, file_id):
         return (self.client.server_url, self.store.get("profile_id"), item.get("content_id"), file_id)
@@ -851,9 +875,12 @@ class Application:
         if fresh and len(available_versions(item)) == 1:
             selected_item = item
         else:
-            selected_item = self.refresh_item(item, file_id)
+            selected_item = self.playback_item(item, file_id)
         position = self.resume_seconds(selected_item)
         selected_version = default_version(selected_item, preferred_file_id=file_id)
+        if not selected_version or selected_version["file_id"] != file_id:
+            self.dialog.ok("Silo", "The selected file is no longer available. Choose another file.")
+            return None
         options = self._track_options(options, selected_item, selected_version, subtitle_index, audio_index)
         multipart = is_multipart(selected_version)
         if resume is None and multipart:
@@ -873,7 +900,8 @@ class Application:
         if start_at is not None:
             start_position = start_at
         controller = PlaybackController(self.client, self.addon)
-        controller.next_lookup, controller.image = self.next_episode, self.image
+        controller.next_lookup = lambda playing: self.next_episode(playing, selected_version)
+        controller.image = self.image
         controller.open_screen = self.open_screen
         # Keep the post-playback detail and subtitle choices in sync with player menu picks.
         picked_audio = None if audio_index is AUTO else options.get("audio_track_index")
@@ -947,7 +975,7 @@ class Application:
             if transition is not None:
                 # Kodi may close dialogs when its player stops; show the cover again.
                 transition.show({"eyebrow": present.episode_code(card, ":"), "title": str(card.get("title") or "")})
-            item = self.client.item(card["content_id"])
+            item = self.playback_item(card)
             file_id = matching_version(previous_version or {}, available_versions(item))
             if file_id is None:
                 # Nothing to compare with: the default-file policy picks, without its prompt.
@@ -1132,16 +1160,18 @@ class Application:
             options["subtitles_off"] = True
         return options
 
-    def next_episode(self, item):
+    def next_episode(self, item, version=None):
         """The episode after ``item`` in its series, crossing into the next season."""
         series_id = item.get("series_id")
         try:
-            season, number = int(item.get("season_number")), int(item.get("episode_number"))
+            season = int(item.get("season_number"))
+            number = present.episode_end(item, version) or int(item.get("episode_number"))
         except (TypeError, ValueError):
             return None
         if not series_id:
             return None
-        seasons = [entry for entry in present.ordered_seasons(self.client.seasons(series_id).get("items", []))
+        response = self.client.seasons(series_id, **media.library_params(item))
+        seasons = [entry for entry in present.ordered_seasons(response.get("items", []))
                    if entry.get("season_number") not in (0, "0")]
         for index, entry in enumerate(seasons):
             try:
@@ -1150,7 +1180,8 @@ class Application:
                 continue
             if entry_number < season:
                 continue
-            episodes = sorted(self.episodes(entry), key=lambda episode: int(episode.get("episode_number") or 0))
+            scoped = media.in_library(entry, item.get("_library_id"))
+            episodes = sorted(self.episodes(scoped), key=lambda episode: int(episode.get("episode_number") or 0))
             for episode in episodes:
                 if entry_number > season or int(episode.get("episode_number") or 0) > number:
                     return dict(episode, series_id=series_id, series_title=item.get("series_title"),

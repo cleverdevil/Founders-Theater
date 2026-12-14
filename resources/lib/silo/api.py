@@ -4,10 +4,11 @@ Endpoint and field names were checked against Silo-Server/silo-server's public
 contracts/api/v2/openapi.json on 2026-10-22. Responses retain their native shapes.
 An injected transport is callable (or has a request method) with
 ``(method, url, headers, body) -> (http_status, response_headers, decoded_json)``.
-The default transport uses urllib, TLS verification, a timeout and no redirects.
+The default transport uses persistent HTTP connections, TLS verification, a timeout and no redirects.
 """
 
 import copy
+import http.client
 import json
 import math
 import re
@@ -18,6 +19,8 @@ import zlib
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode, urljoin, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+from .connections import ConnectionPool
 
 CLIENT_NAME = "Founders Theater"
 
@@ -76,27 +79,30 @@ def _inflate(data, response_headers, limit):
 class UrllibTransport:
     def __init__(self, timeout=20):
         self.timeout = timeout
-        self.opener = build_opener(_NoRedirect())
+        self.opener = ConnectionPool(build_opener(_NoRedirect()))
+
+    def _read(self, req, limit):
+        try:
+            try:
+                response = self.opener.open(req, timeout=self.timeout)
+            except HTTPError as exc:
+                response = exc
+            with response as stream:
+                data = stream.read(limit + 1)
+                status, headers = stream.code, dict(stream.headers)
+                if len(data) <= limit and isinstance(stream, http.client.HTTPResponse) and stream.length:
+                    raise http.client.IncompleteRead(data, stream.length)
+        except (URLError, OSError, http.client.HTTPException) as exc:
+            raise ApiError(0, "Could not read the response from Silo.", "connection_failed") from exc
+        data = _inflate(data, headers, limit)
+        if len(data) > limit:
+            raise ApiError(status, "The server response is too large.", "invalid_response")
+        return status, headers, data
 
     def request(self, method, url, headers, body=None):
         payload = None if body is None else json.dumps(body).encode("utf-8")
         req = Request(url, data=payload, headers=_compressed(headers), method=method)
-        try:
-            response = self.opener.open(req, timeout=self.timeout)
-        except HTTPError as exc:
-            response = exc
-        except (URLError, OSError, TimeoutError) as exc:
-            raise ApiError(0, "Could not connect to the Silo server.", "connection_failed") from exc
-        try:
-            with response:
-                data = response.read(16 * 1024 * 1024 + 1)
-                status = response.code
-                response_headers = dict(response.headers)
-        except (OSError, TimeoutError) as exc:
-            raise ApiError(0, "The Silo server response was interrupted.", "connection_failed") from exc
-        data = _inflate(data, response_headers, 16 * 1024 * 1024)
-        if len(data) > 16 * 1024 * 1024:
-            raise ApiError(status, "The server response is too large.", "invalid_response")
+        status, response_headers, data = self._read(req, 16 * 1024 * 1024)
         if not data:
             return status, response_headers, None
         try:
@@ -110,23 +116,7 @@ class UrllibTransport:
     def download(self, url, headers, limit):
         """GET raw bytes, at most ``limit``; same no-redirect and error rules."""
         req = Request(url, headers=_compressed(headers), method="GET")
-        try:
-            response = self.opener.open(req, timeout=self.timeout)
-        except HTTPError as exc:
-            response = exc
-        except (URLError, OSError, TimeoutError) as exc:
-            raise ApiError(0, "Could not connect to the Silo server.", "connection_failed") from exc
-        try:
-            with response:
-                data = response.read(limit + 1)
-                status = response.code
-                response_headers = dict(response.headers)
-        except (OSError, TimeoutError) as exc:
-            raise ApiError(0, "The Silo server response was interrupted.", "connection_failed") from exc
-        data = _inflate(data, response_headers, limit)
-        if len(data) > limit:
-            raise ApiError(status, "The server response is too large.", "invalid_response")
-        return status, response_headers, data
+        return self._read(req, limit)
 
 
 class SiloClient:
@@ -159,6 +149,7 @@ class SiloClient:
                 except AttributeError:
                     pass  # Plain dict test stores still share their clone lock.
         self._reporting_scope = None
+        self._capabilities = {}
         previous = self.store.get("server_url")
         if previous != self.server_url:
             self.clear_credentials()
@@ -176,7 +167,18 @@ class SiloClient:
 
     def clear_credentials(self):
         # Preserve the chosen sign-in method for a future forced login.
-        self._update({key: None for key in self.AUTH_KEYS})
+        with self._lock:
+            self._capabilities.clear()
+            self._update({key: None for key in self.AUTH_KEYS})
+
+    def background_client(self):
+        """Keep background reads in the login and profile that started them."""
+        with self._lock:
+            if not self.store.get("auth_session_id"):
+                self._update({"auth_session_id": str(uuid.uuid4())})
+            clone = copy.copy(self)
+            clone._reporting_scope = self._scope()
+            return clone
 
     def reporting_client(self, timeout=1.5):
         """A short-timeout client bound to this exact sign-in/profile context.
@@ -185,21 +187,58 @@ class SiloClient:
         login remain valid, while late playback reports cannot use credentials
         from a new login, selected profile, PIN proof, or configured server.
         """
+        clone = self.background_client()
+        if isinstance(self.transport, UrllibTransport):
+            clone.transport = UrllibTransport(timeout=timeout)
+        return clone
+
+    def cached_capabilities(self, path):
+        """Cache positive discovery answers for the current viewer, never an actual playback plan."""
+        self._check_scope()
+        scope = self._scope()
         with self._lock:
-            if not self.store.get("auth_session_id"):
-                self._update({"auth_session_id": str(uuid.uuid4())})
-            clone = copy.copy(self)
-            if isinstance(self.transport, UrllibTransport):
-                clone.transport = UrllibTransport(timeout=timeout)
-            clone._reporting_scope = self._scope()
-            return clone
+            entry = self._capabilities.get(path)
+            if entry and entry[0] == scope and time.monotonic() < entry[1]:
+                return entry[2]
+            # Do not make a Play press wait for a speculative warmup. Only the newest read
+            # can fill the cache, and a refused start invalidates outstanding reads too.
+            pending = (scope, 0, None)
+            self._capabilities[path] = pending
+        result = self.request("GET", path)
+        if not isinstance(result, dict) or not result:
+            return result
+        if path == "/playback/capabilities" and (
+                result.get("state") != "available" or result.get("allowed") is not True
+                or not result.get("installation_id") or 3 not in (result.get("protocol_versions") or [])
+                or not result.get("deliveries")):
+            return result
+        with self._lock:
+            if self._capabilities.get(path) is pending and scope == self._scope():
+                self._capabilities[path] = (scope, time.monotonic() + 600, result)
+        return result
+
+    def warm_playback(self):
+        client = self.background_client()
+
+        def warm():
+            try:
+                client.playback_capability()
+            except (ApiError, OSError, ValueError):
+                pass  # Play can retry even when startup discovery failed.
+
+        worker = threading.Thread(target=warm, name="silo-capabilities", daemon=True)
+        worker.start()
+        return worker
 
     def _scope(self):
         with self._lock:
             return tuple(self.store.get(key) for key in ("server_url", "auth_session_id", "profile_id", "profile_token"))
 
+    def scope_current(self):
+        return self._reporting_scope is None or self._scope() == self._reporting_scope
+
     def _check_scope(self):
-        if self._reporting_scope is not None and self._scope() != self._reporting_scope:
+        if not self.scope_current():
             raise ApiError(403, "The playback sign-in or selected profile changed.", "playback_scope_changed")
 
     def _url(self, path, params=None):
@@ -301,6 +340,10 @@ class SiloClient:
         send = getattr(self.transport, "request", self.transport)
         status, response_headers, data = send(method, url, headers, body)
         self._check_scope()
+        if path == "/playback/start" and (status != 201 or not isinstance(data, dict)
+                                           or data.get("outcome") != "playable"):
+            with self._lock:
+                self._capabilities.pop("/playback/capabilities", None)
         if status == 401 and authenticated and retry_auth and self.store.get("refresh_token"):
             self.refresh_if_current(headers)
             return self.request(method, path, body, authenticated, profile, params, retry_auth=False, headers=extra)
@@ -484,7 +527,7 @@ class SiloClient:
 
     def playback_capability(self):
         """Read the server-owned installation identity before a new attempt."""
-        return self.request("GET", "/playback/capabilities")
+        return self.cached_capabilities("/playback/capabilities")
 
     def items(self, library_id=None, parent_id=None, **filters):
         if parent_id is not None:
@@ -495,6 +538,10 @@ class SiloClient:
 
     def item(self, item_id, **params):
         return self.request("GET", "/catalog/items/" + quote(str(item_id), safe=""), params=params)
+
+    def watch(self, item_id, **params):
+        """Playback metadata for one movie or episode, including every marker occurrence."""
+        return self.request("GET", "/watch/" + quote(str(item_id), safe=""), params=params)
 
     def search(self, query, **filters):
         filters["q"] = query

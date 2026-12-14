@@ -51,6 +51,25 @@ class AudioTrackLabelTests(unittest.TestCase):
 
 
 class SegmentTests(unittest.TestCase):
+    def test_explicit_recap_wins_over_the_chapter_guess_and_respects_the_stream_offset(self):
+        version = dict(VERSION, recap={"start": 10, "end": 41})
+        recaps = [span for span in segments(version, 4) if span["kind"] == "recap"]
+        self.assertEqual(recaps, [{"kind": "recap", "start": 6, "end": 37}])
+
+    def test_watch_segments_override_first_occurrence_and_keep_a_mid_credits_scene(self):
+        version = {"marker_segments": [{"kind": "credits", "start_seconds": 200, "end_seconds": 225},
+                                       {"kind": "credits", "start_seconds": 160, "end_seconds": 182}],
+                   "credits": {"start_seconds": 160, "end_seconds": 182},
+                   "recap": {"start_seconds": 1, "end_seconds": 40}}
+        spans = segments(version)
+        self.assertEqual([(span["kind"], span["start"]) for span in spans],
+                         [("recap", 1), ("credits", 160), ("credits", 200)])
+        self.assertEqual(skip_target(spans[1]), 182)
+        tracker = SkipTracker(spans)
+        self.assertEqual(tracker.observe(163, 0)[0], "show")
+        self.assertEqual(tracker.observe(185, 1)[0], "hide")
+        self.assertEqual(tracker.observe(202, 2)[0], "show")
+
     def test_markers_and_recap_chapter_become_player_spans(self):
         spans = segments(VERSION, offset=8.8)
         self.assertEqual([span["kind"] for span in spans], ["recap", "intro", "credits"])
@@ -145,6 +164,13 @@ class Menu:
 
 
 class ExtrasTests(unittest.TestCase):
+    def test_up_next_waits_for_the_last_credits_after_a_scene(self):
+        extras = self.extras()
+        extras.version = {"marker_segments": [
+            {"kind": "credits", "start_seconds": start, "end_seconds": end}
+            for start, end in [(80, 90), (110, 125), (125, 140)]]}
+        self.assertEqual(extras._up_next_start(140), 110)
+
     def extras(self, item=EPISODE, **options):
         self.player, self.skip, self.next_card, self.home, self.menu = MagicMock(), Overlay(), Overlay(), Home(), Menu()
         self.saved, self.notices = {}, []

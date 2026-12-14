@@ -54,9 +54,10 @@ def load(client, box_set_id, library_id):
     return detail(_get(client, "/catalog/box-sets/" + quote(str(box_set_id), safe=""), library_id=library_id))
 
 
-def for_item(client, content_id):
+def for_item(client, content_id, library_id=None):
     """The box set a movie's page shows, or None when the movie is in none."""
-    response = _get(client, "/catalog/items/{}/box-set".format(quote(str(content_id), safe="")))
+    response = _get(client, "/catalog/items/{}/box-set".format(quote(str(content_id), safe="")),
+                    **({"library_id": library_id} if library_id else {}))
     return detail(response.get("box_set"))
 
 

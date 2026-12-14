@@ -25,6 +25,7 @@
 - Search with people, and person pages with their filmography. On Kodi 20 or later for Android or macOS, Kodi's keyboard takes speech: hold OK (Return on a Mac) and speak. The search heading says so where it works.
 - Movie box sets, where the server has them on: a box set row on a movie's page, a box set page with Play on the next film, and box sets leading search.
 - Title pages with seasons and episodes, cast, trailers and extras, related titles and the full synopsis.
+- Library grids load more titles in the background as you scroll. Opening a title from a library keeps its file choices when the server filters versions by library.
 - On a movie or series page, the collections holding it: one collection's other titles with Explore all, or an Also in row when several hold it.
 - A collection's page opens in the collection's own order, with Sort, Filters, Clear filters and, where your server offers it, Shuffle.
 - Rate movies and series from 1 to 5 stars from the title page's More menu.
@@ -34,7 +35,8 @@
 - Choose the version, audio and subtitles before you press play. Your audio and subtitle choices follow your Silo profile across apps. To clear a saved audio choice for a movie or series, open **Audio** on its details page and select **Reset to automatic**.
 - On a series or season page, Start over, Version, Audio and Subtitles act on the episode up next, beside the button that plays it. OK on an episode plays it; hold OK (or press Menu) on it to mark it watched or a favorite, or to open its own page. The episode row runs on into the next and previous season.
 - Hold OK or press Menu on a title card for its menu: mark it watched, add it to your watchlist or favorites, and on Continue Watching play or resume it at once. This works on Home, For You, Recommended rows, collections, person pages, box set pages, Watchlist, Favorites and History, which also offer removal.
-- Skip Intro, Recap and Credits, Up next with a countdown, and Are you still watching?
+- Skip Intro, Recap and Credits use Silo's markers. Up Next waits for the final marked credits when a scene separates two credit sequences. You can also enable the Are you still watching? prompt.
+- Files with multiple episodes show a range such as S01E02–E03. Play Next continues with the first episode after that range.
 - Play next goes straight into the next episode in the version closest to the one you were watching, without asking which file, and in the quality you picked. It asks only when the episode doesn't offer that quality.
 - A player menu on the remote's Menu key: info, stats, quality, speed, aspect, sleep timer, audio, subtitles (including online search, AI translation and sync) and chapters.
 - Lowers quality automatically when playback keeps buffering, and tests your connection speed.

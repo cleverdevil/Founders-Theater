@@ -12,9 +12,10 @@ import os
 
 import xbmcgui
 
-from . import catalog_controls as controls, present, svc_browse, svc_personal, svc_shuffle
+from . import catalog_controls as controls, media, present, svc_browse, svc_personal, svc_shuffle
 from .present import count_text
-from .ui_common import (ACTION_DOWN, ACTION_LEFT, ACTION_RIGHT, ACTION_UP, BACK_ACTIONS, CONTEXT_ACTIONS, Debouncer,
+from .ui_common import (ACTION_DOWN, ACTION_LEFT, ACTION_RIGHT, ACTION_UP, BACK_ACTIONS, CONTEXT_ACTIONS,
+                        Debouncer, WindowReads, background_client,
                         card_list_item, card_menu, collection_list_item, set_properties, update_card)
 
 SCREEN_WIDTH = 1920
@@ -228,6 +229,12 @@ class BrowseWindow(xbmcgui.WindowXML):
         self.title = ""
         self.initialized = False
         self.last_focus = None
+        self.pages = WindowReads()
+        self.library_id = None
+
+    def close(self):
+        self.pages.cancel()
+        super().close()
 
     def onInit(self):
         if self.initialized:
@@ -314,6 +321,7 @@ class RowsWindow(BrowseWindow):
         self.set_rows(rows, self.error_text if rows is None else self.empty_text)
 
     def set_rows(self, rows, empty_text):
+        self.pages.cancel()
         self.rows = [row for row in rows or [] if row.get("items")][:SLOTS]
         for index in range(SLOTS):
             self.fill_slot(index, self.rows[index] if index < len(self.rows) else None)
@@ -436,13 +444,15 @@ class RowsWindow(BrowseWindow):
         if control.getSelectedPosition() < len(row["items"]) - LOAD_AHEAD:
             return
         cursor, row["cursor"] = row["cursor"], None  # One request at a time; a failure is not retried per key.
-        page = row["fetch"](cursor)
-        if not page:
-            return
-        items = prepare(self.application, page.get("items"))
-        row["items"].extend(items)
-        row["cursor"] = page.get("next_cursor") or None
-        control.addItems(self.list_items(row, items))
+
+        def append(page):
+            if page:
+                items = prepare(self.application, page.get("items"))
+                row["items"].extend(items)
+                control.addItems(self.list_items(row, items))
+                row["cursor"] = page.get("next_cursor") or None
+
+        self.pages.submit(self.application, lambda app: row["fetch"](cursor), append)
 
     # ------------------------------------------------------------ input
 
@@ -639,7 +649,7 @@ class PersonWindow(RowsWindow):
         super().load_rows()
 
     def credits(self):
-        client, size = self.application.client, page_size(self.application)
+        client, size = background_client(self.application.client), page_size(self.application)
         rows = []
         for kind, title in (("movie", "Movies"), ("series", "Series")):
             def fetch(cursor, kind=kind):
@@ -796,6 +806,7 @@ class GridWindow(BrowseWindow):
         return result
 
     def load(self, position=0):
+        self.pages.cancel()
         self.items, self.cursor = [], None
         self.getControl(GRID).reset()
         page = self.application.guard(lambda: self.fetch_page(None))
@@ -808,7 +819,8 @@ class GridWindow(BrowseWindow):
 
     def append(self, page):
         items = page.get("items") or []
-        items = items if self.kind == "collection" else prepare(self.application, items)
+        if self.kind != "collection":
+            items = [media.in_library(item, self.library_id) for item in prepare(self.application, items)]
         self.items.extend(items)
         self.getControl(GRID).addItems(self.list_items(items))
         self.cursor = page.get("next_cursor") or None
@@ -822,9 +834,8 @@ class GridWindow(BrowseWindow):
         if self.getControl(GRID).getSelectedPosition() < len(self.items) - LOAD_AHEAD:
             return
         cursor, self.cursor = self.cursor, None
-        page = self.fetch_page(cursor)
-        if page:
-            self.append(page)
+        self.pages.submit(self.application, lambda app: self.fetch_page(cursor),
+                          lambda page: self.append(page) if page else None)
 
     def onAction(self, action):
         action_id = action.getId()
@@ -937,10 +948,11 @@ def open_collection(application, collection, library=None):
         card = svc_browse.collection_card(collection, guess, library_id)
     if card is None:
         return
-    client, size = application.client, page_size(application)
+    client, size = background_client(application.client), page_size(application)
     shuffle_key = "collection_id" if card["kind"] == "library" else "user_collection_id"
     open_window(application, GridWindow, "SiloBrowseGrid.xml", title="Collection", heading=card["title"],
                 meta=count_text(card.get("count")), overview=card.get("overview") or "",
+                library_id=library_id or card.get("library_id"),
                 backdrop=application.image(card, "backdrop"),
                 fetch=lambda cursor, sort=None, groups=None: svc_browse.collection_items(
                     client, card, cursor, size, library_id, sort=sort, groups=groups),
@@ -954,7 +966,8 @@ def open_library_sections(application, library):
     client = application.client
     open_window(application, RowsWindow, "SiloBrowseRows.xml", title=str(library.get("name") or "Recommended"),
                 hero=True,
-                loader=lambda: [dict(row, items=prepare(application, row["items"]),
+                loader=lambda: [dict(row, items=[media.in_library(item, library["id"])
+                                                 for item in prepare(application, row["items"])],
                                      wide=present.is_wide_section(row))
                                 for row in svc_browse.library_sections(client, library["id"])],
                 empty_text="Nothing to recommend in this library yet",
@@ -967,12 +980,13 @@ def open_personal(application, kind):
         raise ValueError("Unknown personal list: {}".format(kind))
     title, empty, remove_label = PERSONAL[kind]
     client, size = application.client, page_size(application)
+    read_client = background_client(client)
     reader = getattr(svc_personal, kind)
     removers = {"watchlist": lambda item: svc_personal.set_watchlist(client, item["content_id"], False),
                 "favorites": lambda item: svc_personal.set_favorite(client, item["content_id"], False),
                 "history": lambda item: svc_browse.remove_history(client, item["content_id"])}
     open_window(application, GridWindow, "SiloBrowseGrid.xml", title=title,
-                fetch=lambda cursor: reader(client, cursor, size),
+                fetch=lambda cursor: reader(read_client, cursor, size),
                 caption=watched_caption if kind == "history" else None,
                 remove=removers[kind], remove_label=remove_label, mark_kinds=PERSONAL_MARKS[kind],
                 confirm_remove=kind == "history",

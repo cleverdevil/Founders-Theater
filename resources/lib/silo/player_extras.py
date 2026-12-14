@@ -311,9 +311,15 @@ class PlaybackExtras:
             self.skip_button.show(self.skip_offer)
 
     def _up_next_start(self, total):
-        credits = next((span for span in segments(self.version, self.offset) if span["kind"] == "credits"), None)
+        credits = [span for span in segments(self.version, self.offset) if span["kind"] == "credits"]
         if credits:
-            return credits["start"]
+            # Wait through any mid-credits scene. Adjacent ranges form one final run.
+            start = credits[-1]["start"]
+            for span in reversed(credits[:-1]):
+                if span["end"] < start - 1:
+                    break
+                start = span["start"]
+            return start
         total = _number(total)
         return total - self.lead if total and total > self.lead * 2 else None
 

@@ -10,7 +10,7 @@ from . import catalog_controls as controls, present, svc_boxsets, svc_personal
 from .catalog_controls import SORTS, active_facets, filter_groups
 from .media import resume_position
 from .ui_common import (ACTION_DOWN, ACTION_LEFT, ACTION_MOUSE_MOVE, ACTION_RIGHT, ACTION_UP, BACK_ACTIONS,
-                        CONTEXT_ACTIONS, Debouncer, box_set_list_item, card_list_item, card_menu, collection_list_item,
+                        CONTEXT_ACTIONS, Debouncer, WindowReads, box_set_list_item, card_list_item, card_menu, collection_list_item,
                         search_heading, set_properties, update_card)
 
 # Control ids; scripts/skin_home.py writes the matching SiloHome.xml.
@@ -162,6 +162,7 @@ class HomeWindow(xbmcgui.WindowXML):
         self.grid_items = []
         self.cursor = None
         self.generation = 0
+        self.pages = WindowReads()
         self.series_art_cache = {}
         self.hero_debouncer = Debouncer(self.update_hero)
 
@@ -200,6 +201,7 @@ class HomeWindow(xbmcgui.WindowXML):
         self.show_home()
 
     def close(self):
+        self.pages.cancel()
         self.hero_debouncer.cancel()
         super().close()
 
@@ -243,6 +245,7 @@ class HomeWindow(xbmcgui.WindowXML):
             self.getControl(after).controlLeft(self.getControl(before))
 
     def set_tab(self, tab):
+        self.pages.cancel()
         self.tab = tab
         self.generation += 1  # Pages still loading for the previous tab are dropped.
         self.setProperty("silo.tab", tab)
@@ -834,6 +837,7 @@ class HomeWindow(xbmcgui.WindowXML):
     # ------------------------------------------------------------ grid loading
 
     def clear_grid(self, empty=""):
+        self.pages.cancel()
         self.generation += 1
         self.params, self.grid_items, self.cursor = None, [], None
         self.getControl(GRID).reset()
@@ -878,9 +882,13 @@ class HomeWindow(xbmcgui.WindowXML):
             return
         generation, cursor = self.generation, self.cursor
         self.cursor = None  # One request at a time; a failed page is not retried on every key press.
-        response = self.application.browse(dict(self.params), cursor)
-        if generation == self.generation and response is not None:
-            self.append_page(response)
+        params = dict(self.params)
+
+        def append(response):
+            if generation == self.generation and response is not None:
+                self.append_page(response)
+
+        self.pages.submit(self.application, lambda app: app.browse(params, cursor), append)
 
     # ------------------------------------------------------------ A–Z rail
 

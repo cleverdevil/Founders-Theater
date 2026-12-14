@@ -4,6 +4,7 @@ import importlib
 import json
 from pathlib import Path
 import sys
+import threading
 import types
 import unittest
 from unittest.mock import MagicMock, patch
@@ -351,6 +352,47 @@ class TopBarTests(unittest.TestCase):
 
 
 class LibraryTests(unittest.TestCase):
+    def test_slow_page_never_blocks_navigation_or_appends_after_tab_profile_or_window_change(self):
+        from resources.lib.silo.api import SiloClient
+
+        for action in ("stay", "tab", "profile", "close"):
+            with self.subTest(action=action):
+                window = open_window()
+                window.application.browse.return_value = page(30, cursor="next")
+                window.onClick(211)
+                window.application.client = SiloClient(SERVER, {})
+                window.focus = ui_home.GRID
+                window.getControl(ui_home.GRID).getSelectedPosition.return_value = 19
+                started, release = threading.Event(), threading.Event()
+                workers = []
+                submit = window.pages.submit
+
+                def fetch(params, cursor):
+                    started.set()
+                    release.wait(3)
+                    return page(5, start=30)
+
+                window.application.browse.side_effect = fetch
+                window.pages.submit = lambda *args: workers.append(submit(*args))
+                try:
+                    window.onAction(Action(DOWN))
+                    self.assertTrue(started.wait(2))
+                    window.onAction(Action(DOWN))
+                    self.assertEqual(len(workers), 1)
+                    self.assertTrue(workers[0].is_alive())
+                    self.assertEqual(len(window.grid_items), 30)
+                    if action == "tab":
+                        window.set_tab("series")
+                    elif action == "profile":
+                        window.application.client.select_profile("new")
+                    elif action == "close":
+                        window.close()
+                finally:
+                    release.set()
+                    for worker in workers:
+                        worker.join(2)
+                self.assertEqual(len(window.grid_items), 35 if action == "stay" else 30)
+
     def test_movies_tab_browses_movies_by_title(self):
         window = open_window()
         window.application.browse.return_value = page(3, total=1234)

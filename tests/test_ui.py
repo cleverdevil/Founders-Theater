@@ -64,6 +64,63 @@ class Store(dict):
 
 
 class ApplicationFlowTests(unittest.TestCase):
+    def test_home_library_follows_the_series_its_seasons_and_episodes(self):
+        series = {"content_id": "show", "type": "series"}
+        self.app.client.hubs.return_value = {"sections": [{"library_id": "7", "items": [series]}]}
+        self.app.client.item.return_value = series
+        self.app.client.children.return_value = {"items": [{"content_id": "season", "type": "season"}]}
+        self.app.client.episodes.return_value = {"items": [
+            {"content_id": "available", "files": [{"file_id": "1"}]}, {"content_id": "other", "files": []}]}
+        with patch.object(application_module, "DetailsWindow") as window:
+            self.app.open_item(self.app.home_sections()[0]["items"][0])
+            self.app.client.item.assert_called_once_with("show", library_id="7")
+            season = window.return_value.children[0]
+        episodes = self.app.episodes(season)
+        self.app.client.episodes.assert_called_once_with("season", library_id="7")
+        self.app.refresh_item(episodes[0], "1")
+        self.app.client.item.assert_called_with("available", file_id="1", library_id="7")
+        self.app.refresh_item(episodes[1])
+        self.app.client.item.assert_called_with("other")
+        self.assertNotIn("_library_id", series)
+
+    def test_watch_read_keeps_scoped_files_and_details_but_replaces_progress_and_tracks(self):
+        item = dict(movie_item(35), _library_id="9", cast=[{"name": "Performer"}], effective_subtitle_mode="off")
+        watch = dict(movie_item(72, multiple=True), effective_subtitle_mode="auto")
+        watch["versions"][0].update(duration_seconds=600, bitrate=8500000, effective_audio_track_index=1,
+                                    marker_segments=[{"kind": "recap", "start_seconds": 0, "end_seconds": 33}])
+        self.app.client.watch.return_value = watch
+        detail = self.app.playback_item(item, "file-a")
+        self.app.client.watch.assert_called_once_with("movie:1", file_id="file-a", library_id="9")
+        self.app.client.item.assert_not_called()
+        self.assertEqual([v["file_id"] for v in detail["versions"]], ["file-a"])
+        version = detail["versions"][0]
+        self.assertEqual((version["duration"], version["bitrate"], version["effective_audio_track_index"]),
+                         (600, 8500, 1))
+        self.assertEqual(version["marker_segments"][0]["kind"], "recap")
+        self.assertEqual((detail["cast"], self.app.resume_seconds(detail), detail["effective_subtitle_mode"]),
+                         (item["cast"], 72, "auto"))
+        self.assertEqual(item["user_data"]["position_seconds"], 35)
+
+    def test_watch_fallback_keeps_the_file_and_library_and_does_not_retry_access_denials(self):
+        item = dict(movie_item(), _library_id="9")
+        self.app.client.watch.side_effect = ApiError(405, "Unavailable")
+        self.app.client.item.return_value = movie_item()
+        self.app.playback_item(item, "file-a")
+        self.app.client.item.assert_called_once_with("movie:1", file_id="file-a", library_id="9")
+        self.app.client.watch.side_effect = ApiError(403, "Restricted")
+        with self.assertRaises(ApiError):
+            self.app.playback_item(item, "file-a")
+        self.app.client.item.assert_called_once()
+
+    def test_play_next_skips_the_rest_of_a_combined_file_and_keeps_its_library(self):
+        self.app.client.seasons.return_value = {"items": [{"content_id": "season", "season_number": 1}]}
+        self.app.client.episodes.return_value = {"items": [{"content_id": str(n), "episode_number": n}
+                                                          for n in range(1, 5)]}
+        item = {"content_id": "2", "series_id": "show", "season_number": 1, "episode_number": 2, "_library_id": "5"}
+        following = self.app.next_episode(item, {"multi_episode_start": 2, "multi_episode_end": 3})
+        self.assertEqual((following["episode_number"], following["_library_id"]), (4, "5"))
+        self.app.client.seasons.assert_called_once_with("show", library_id="5")
+
     def setUp(self):
         self.app = Application.__new__(Application)
         self.app.addon = MagicMock()
@@ -566,6 +623,7 @@ class ApplicationFlowTests(unittest.TestCase):
 
     def test_back_on_the_transition_cancels_play_next(self):
         episode = dict(movie_item(), content_id="episode:1", type="episode")
+        self.app.client.watch.return_value = episode
         actions = iter([{"stop": "next", "item": {"content_id": "episode:2"}}, None])
         with patch.object(application_module, "PlaybackController") as controller:
             type(controller.return_value).next_action = property(lambda self: next(actions))

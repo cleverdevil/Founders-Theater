@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<addon id="script.founderstheater" name="Founders Theater" version="1.1.5" provider-name="slimshizn">
+<addon id="script.founderstheater" name="Founders Theater" version="1.1.6" provider-name="slimshizn">
   <requires>
     <import addon="xbmc.python" version="3.0.1" />
     <import addon="xbmc.gui" version="5.17.0" />
@@ -14,9 +14,11 @@
     <disclaimer lang="en_GB">Founders Theater is not made or endorsed by the Silo project. Select HDR and Dolby Vision settings that your device and display support.</disclaimer>
     <license>AGPL-3.0-or-later</license>
     <platform>all</platform>
-    <news>v1.1.5 (2026-12-14)
-- Silo 3500 introduced a preference for original audio when no language is set. Founders Theater now remembers the dub you choose for a movie or series until you select "Reset to automatic".
-- Automatic subtitles now use the language Silo identifies for untagged audio. This keeps full English subtitles from appearing unnecessarily over English audio.</news>
+    <news>v1.1.6 (2026-12-14)
+- Library pages load in the background as you scroll. You can press Play while collections and recommendations load.
+- Founders Theater reuses connections, checks playback support in advance and requests less data when you press Play.
+- Opening a title from a library keeps that library's file choices. Combined episodes show their full range, and Play Next skips past episodes in the same file.
+- Skip Recap uses Silo's markers. When Silo marks separate credit sequences, Up Next waits until the last one.</news>
     <assets>
       <icon>resources/icon.png</icon>
     </assets>

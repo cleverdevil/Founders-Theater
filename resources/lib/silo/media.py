@@ -9,6 +9,52 @@ import math
 import re
 
 
+def in_library(item, library_id):
+    """Carry the view's library separately from an item's own metadata."""
+    if library_id and isinstance(item, dict):
+        return dict(item, _library_id=str(library_id))
+    return item
+
+
+def library_params(item):
+    library_id = item.get("_library_id")
+    return {"library_id": library_id} if library_id else {}
+
+
+def catalog_detail(client, content_id, parent, **params):
+    detail = client.item(content_id, **library_params(parent), **params)
+    return in_library(detail, parent.get("_library_id"))
+
+
+def playback_detail(item, watch):
+    """Overlay fresh watch state on a detail page, retaining its cast, extras and file scope."""
+    previous = {v["file_id"]: v for v in available_versions(item)}
+    versions = []
+    for version in available_versions(watch):
+        old = previous.get(version["file_id"])
+        # getWatchState returns all accessible versions, even for a scoped library.
+        if item.get("_library_id") and old is None:
+            continue
+        version = dict(version)
+        if "duration_seconds" in version:
+            version["duration"] = version["duration_seconds"]
+        if old and old.get("bitrate"):
+            version["bitrate"] = old["bitrate"]
+        elif _positive_number(version.get("bitrate")):
+            # The watch contract reports bits/s, the catalog reports kbps.
+            version["bitrate"] = _positive_number(version["bitrate"]) / 1000
+        versions.append(version)
+    detail = dict(item)
+    # Omitted watch fields must not resurrect stale progress or a cleared track choice.
+    for key in ("user_data", "effective_subtitle_mode", "effective_subtitle_language",
+                "effective_subtitle_track_signature", "effective_show_forced_subtitles",
+                "effective_version_resolution", "effective_version_hdr", "effective_version_codec_video",
+                "effective_version_edition_key", "playback_variants", "intro", "recap", "credits", "preview"):
+        detail.pop(key, None)
+    detail.update(watch, versions=versions)
+    return detail
+
+
 def available_versions(item):
     result, seen = [], set()
     for version in item.get("versions") or []:

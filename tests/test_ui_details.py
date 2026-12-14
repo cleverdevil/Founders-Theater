@@ -4,6 +4,7 @@ import importlib
 from pathlib import Path
 import re
 import sys
+import threading
 import types
 import unittest
 from unittest.mock import MagicMock, patch
@@ -108,6 +109,40 @@ class Action:
 
 
 class DetailsWindowTests(unittest.TestCase):
+    def test_optional_rows_overlap_and_ignore_results_after_back(self):
+        from resources.lib.silo.api import SiloClient
+
+        self.app.client = SiloClient("https://silo.example.invalid", {})
+        self.app.box_sets_on.return_value = True
+        entered = [threading.Event() for _ in range(3)]
+        release = threading.Event()
+        workers = []
+
+        def delayed(index, result):
+            def read(*args, **kwargs):
+                entered[index].set()
+                release.wait(4)
+                return result
+            return read
+
+        self.item_collections.side_effect = delayed(0, {"cards": [{"title": "Films"}]})
+        self.app.similar.side_effect = delayed(1, [movie_item()])
+        window = self.window(movie_item())
+        submit = window.rows.submit
+        window.rows.submit = lambda *args: workers.append(submit(*args))
+        with patch.object(ui_details.svc_boxsets, "for_item", side_effect=delayed(2, box_set_found())):
+            try:
+                window.onInit()
+                self.assertTrue(all(event.wait(1) for event in entered))
+                self.assertTrue(all(worker.is_alive() for worker in workers))
+                self.assertIn(ui_details.PLAY, window.focusable_buttons)
+                window.close()
+            finally:
+                release.set()
+                for worker in workers:
+                    worker.join(2)
+        self.assertEqual((window.similar, window.box_set_movies, window.collection_cards), ([], [], []))
+
     def setUp(self):
         for module in (ui_common, ui_details):
             patcher = patch.object(module, "xbmcgui", XBMCGUI)
@@ -1036,6 +1071,18 @@ class NextUpControlsTests(unittest.TestCase):
         window.onFocus(103)
         self.assertTrue(window.properties["silo.hint"].startswith("Version: "))
 
+    def test_combined_episode_labels_follow_the_file_selected_for_playback(self):
+        detail = next_up_detail()
+        detail["versions"][0].update(multi_episode_start=2, multi_episode_end=3)
+        window = self.open(detail)
+        self.assertEqual(window.continue_label, "Resume S1:E2–E3")
+        window.selected_file_id = "file-b"
+        window.update_next_up_label()
+        self.assertEqual(window.continue_label, "Resume S1:E2")
+        episode = dict(detail, episode_number_end=3, spanned_episodes=[{"episode_number": 3, "title": "Part Two"}])
+        caption, _ = ui_details.present.episode_caption(episode)
+        self.assertEqual(caption, "S01E02–E03 · Chapter 2 / Part Two")
+
     def test_next_up_and_start_over_play_the_episode_with_the_pages_choices(self):
         window = self.open()
         self.app.choose_subtitle.return_value = 0
@@ -1077,6 +1124,7 @@ class NextUpControlsTests(unittest.TestCase):
     def test_ok_on_an_episode_card_plays_it_at_once(self):
         window = self.open()
         window.getControl(ui_details.EPISODES).getSelectedPosition.return_value = 2
+        self.app.playback_item.return_value = next_up_detail("episode:1-3")
         self.app.play.return_value = "file-a"
         window.onClick(ui_details.EPISODES)
         self.app.open_item.assert_not_called()
@@ -1084,7 +1132,7 @@ class NextUpControlsTests(unittest.TestCase):
         self.assertEqual(played["content_id"], "episode:1-3")
         # Another episode starts from its own defaults; the page's choices are the next-up episode's.
         self.assertEqual(kwargs, {"fresh": True})
-        self.assertEqual(self.app.client.item.call_args_list[1].args, ("episode:1-3",))
+        self.app.playback_item.assert_called_once_with(window.episodes[2])
 
     def test_ok_on_the_next_up_episodes_card_carries_the_pages_choices(self):
         window = self.open()

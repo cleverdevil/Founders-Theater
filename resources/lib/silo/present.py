@@ -65,12 +65,33 @@ def is_wide_section(section):
     return section.get("section_type") in WIDE_SECTION_TYPES
 
 
+def episode_end(item, version=None):
+    """Last episode in the server's combined row, or in the selected file on a detail page."""
+    number = _int(item.get("episode_number"))
+    if number is None:
+        return None
+    end = _int(item.get("episode_number_end"))
+    if version is None:
+        versions = item.get("versions") or []
+        version = versions[0] if len(versions) == 1 else None
+    if isinstance(version, dict) and _int(version.get("multi_episode_start")) == number:
+        end = _int(version.get("multi_episode_end"))
+    return end if end is not None and end > number else None
+
+
+def episode_suffix(item, version=None, padded=False):
+    end = episode_end(item, version)
+    if end is None:
+        return ""
+    return ("–E{:02d}" if padded else "–E{}").format(end)
+
+
 def episode_code(item, separator=" · "):
     """``S2 · E8`` for an episode, or "" when either number is missing."""
     season, episode = _int(item.get("season_number")), _int(item.get("episode_number"))
     if season is None or episode is None:
         return ""
-    return "S{}{}E{}".format(season, separator, episode)
+    return "S{}{}E{}".format(season, separator, episode) + episode_suffix(item)
 
 
 def duration_text(minutes):
@@ -379,7 +400,11 @@ def initial_season_index(item, seasons):
 
 def episode_caption(episode):
     code = "S{:02d}E{:02d}".format(_int(episode.get("season_number")) or 0, _int(episode.get("episode_number")) or 0)
+    code += episode_suffix(episode, padded=True)
     title = _text(episode.get("title"))
+    if episode_end(episode):
+        titles = [_text(part.get("title")) for part in episode.get("spanned_episodes") or [] if isinstance(part, dict)]
+        title = " / ".join(t for t in [title] + titles if t)
     second = " · ".join(part for part in (_text(episode.get("air_date"))[:10], duration_text(episode.get("runtime")))
                         if part)
     return ("{} · {}".format(code, title) if title else code), second

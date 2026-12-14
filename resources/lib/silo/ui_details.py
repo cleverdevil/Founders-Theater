@@ -17,13 +17,13 @@ from urllib.parse import quote, urlsplit
 import xbmc
 import xbmcgui
 
-from . import present, svc_boxsets, svc_browse, svc_party, svc_personal, svc_shuffle
+from . import media, present, svc_boxsets, svc_browse, svc_party, svc_personal, svc_shuffle
 from .api import ApiError
 from .present import is_unwatched, language_name
 from .media import (available_versions, default_version, format_time, is_multipart, resume_position,
                     subtitle_choices, version_label, version_name)
 from .player_extras import audio_track_label
-from .ui_common import (ACTION_DOWN, ACTION_LEFT, ACTION_RIGHT, ACTION_UP, BACK_ACTIONS, CONTEXT_ACTIONS, Debouncer,
+from .ui_common import (ACTION_DOWN, ACTION_LEFT, ACTION_RIGHT, ACTION_UP, BACK_ACTIONS, CONTEXT_ACTIONS, Debouncer, WindowReads,
                         card_list_item, card_menu, collection_list_item, set_properties)
 
 PLAY, RESUME, VERSION, START_OVER, NEXT_UP, SUBTITLES = 100, 101, 103, 104, 105, 106
@@ -305,6 +305,7 @@ class DetailsWindow(xbmcgui.WindowXML):
 
     def __init__(self, *args, **kwargs):
         self.application = None
+        self.rows = WindowReads()
         self.item = {}
         # On a series or season page, the next-up episode's own detail: Play, Start over and
         # the Version, Audio and Subtitles choosers act on it (see target()).
@@ -393,14 +394,17 @@ class DetailsWindow(xbmcgui.WindowXML):
         elif zones:
             # Read more sits above the buttons but is never where the page opens.
             self.focus_zone(next((zone for zone in zones if zone != "synopsis"), zones[0]))
-        self.load_box_set()
-        self.load_collections()
-        self.load_similar()
+        set_properties(self, {"silo.has_collections": "", "silo.has_boxset": "", "silo.has_similar": ""})
+        self.load_optional_rows()
+
+    def close(self):
+        self.rows.cancel()
+        self.season_settle.cancel()
+        super().close()
 
     def onAction(self, action):
         action_id = action.getId()
         if action_id in BACK_ACTIONS:
-            self.season_settle.cancel()
             self.close()
         elif action_id in CONTEXT_ACTIONS:
             self.application.guard(self.open_card_menu)
@@ -524,7 +528,7 @@ class DetailsWindow(xbmcgui.WindowXML):
         if self.next_up and episode.get("content_id") == self.next_up.get("content_id"):
             self.play_target(None)
             return
-        detail = self.application.client.item(episode["content_id"])
+        detail = self.application.playback_item(episode)
         if not isinstance(detail, dict) or not self.application.is_playable(detail):
             return
         file_id = self.application.play(detail, fresh=True)
@@ -548,7 +552,7 @@ class DetailsWindow(xbmcgui.WindowXML):
         if not self.plays_next_up() or not content_id:
             return
         try:
-            episode = self.application.client.item(content_id)
+            episode = media.catalog_detail(self.application.client, content_id, self.item)
         except Exception:  # Optional: Next Up still plays the episode without it.
             return
         if isinstance(episode, dict) and episode.get("content_id") == content_id \
@@ -776,6 +780,9 @@ class DetailsWindow(xbmcgui.WindowXML):
             label = "{} E{}".format(verb, number)
         else:
             label = verb
+        if number is not None:
+            version = default_version(episode, preferred_file_id=self.selected_file_id)
+            label += present.episode_suffix(episode, version)
         self.continue_label = label
         self.setProperty("silo.continue_label", label)
 
@@ -1030,11 +1037,26 @@ class DetailsWindow(xbmcgui.WindowXML):
         control.addItems(entries)
         self.setProperty("silo.has_cast", "true" if self.cast else "")
 
-    def load_similar(self):
-        try:
-            items = self.application.similar(self.item)
-        except Exception:  # The row is optional; never let it break the page.
-            items = []
+    def load_optional_rows(self):
+        """Show the title and playback controls before any optional row finishes."""
+        item = self.item
+        content_id, kind = item.get("content_id"), item.get("type")
+        params = media.library_params(item)
+
+        def box_set(app):
+            if app.box_sets_on():
+                return svc_boxsets.for_item(app.client, content_id, **params)
+
+        def collections(app):
+            return svc_browse.item_collections(app.client, content_id, **params)
+
+        if content_id and kind == "movie":
+            self.rows.submit(self.application, box_set, lambda found: self.show_box_set(found, explore=True))
+        if content_id and kind in ("movie", "series"):
+            self.rows.submit(self.application, collections, self.show_collections)
+        self.rows.submit(self.application, lambda app: app.similar(item), self.show_similar)
+
+    def show_similar(self, items):
         self.similar = present.video_items(items) if isinstance(items, list) else []
         control = self.getControl(SIMILAR)
         control.reset()
@@ -1043,17 +1065,6 @@ class DetailsWindow(xbmcgui.WindowXML):
         self.layout_sections()
 
     # ---------------------------------------------------------------- box set
-    def load_box_set(self):
-        """A movie's box set: its movies in release order, then Explore all (Android TvBoxSetRow)."""
-        found = None
-        if self.item.get("type") == "movie" and self.item.get("content_id"):
-            try:
-                if self.application.box_sets_on():
-                    found = svc_boxsets.for_item(self.application.client, self.item["content_id"])
-            except Exception:  # The row is optional; never let it break the page.
-                found = None
-        self.show_box_set(found, explore=True)
-
     def show_box_set(self, found, explore, title=None, select=None):
         """Fill the box set row. On a movie's page the film on screen is tagged and selected."""
         self.box_set = found["box_set"] if found else None
@@ -1092,15 +1103,7 @@ class DetailsWindow(xbmcgui.WindowXML):
                 self.application.open_item(movie)
 
     # ---------------------------------------------------------- collections
-    def load_collections(self):
-        """The collections holding a movie or series (Android TvItemCollectionsRow): one
-        collection's other titles then Explore all, or an "Also in" row of collection cards."""
-        found = None
-        if self.item.get("type") in ("movie", "series") and self.item.get("content_id"):
-            try:
-                found = svc_browse.item_collections(self.application.client, self.item["content_id"])
-            except Exception:  # The row is optional; never let it break the page.
-                found = None
+    def show_collections(self, found):
         cards = (found or {}).get("cards") or []
         self.collection_cards = cards
         self.collection_preview = ((found or {}).get("preview") or []) if len(cards) == 1 else []
@@ -1357,15 +1360,16 @@ class DetailsWindow(xbmcgui.WindowXML):
             self.reload_children()
 
     def go_to_series(self):
-        self.application.open_item({"content_id": self.item["series_id"]})
+        self.application.open_item(media.in_library({"content_id": self.item["series_id"]}, self.item.get("_library_id")))
 
     def go_to_season(self):
         series_id, number = self.item["series_id"], self.item.get("season_number")
-        response = self.application.client.seasons(series_id) or {}
+        response = self.application.client.seasons(series_id, **media.library_params(self.item)) or {}
         season = next((entry for entry in response.get("items", [])
                        if isinstance(entry, dict) and entry.get("season_number") == number
                        and entry.get("content_id")), None)
-        self.application.open_item(dict(season, type="season") if season else {"content_id": series_id})
+        card = dict(season, type="season") if season else {"content_id": series_id}
+        self.application.open_item(media.in_library(card, self.item.get("_library_id")))
 
     def show_media_info(self):
         version = default_version(self.item, preferred_file_id=self.selected_file_id)

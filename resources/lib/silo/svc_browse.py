@@ -12,6 +12,7 @@ Every reader tolerates missing fields and wrong types and returns plain dicts.
 from urllib.parse import quote
 
 from . import present
+from .api import SiloClient
 
 
 def _id(value):
@@ -198,16 +199,19 @@ def section_collections(section):
 ITEM_COLLECTION_PREVIEW = 6
 
 
-def item_collections(client, content_id):
+def item_collections(client, content_id, library_id=None):
     """The collections a movie's or series' page lists, or None when the server has no such read.
 
     {"cards": the collections holding the title, as section_collections makes them,
     "preview": when only one collection does, up to six of its other titles, else []}.
     Only a server whose search capabilities say item_collections is asked.
     """
-    if _get(client, "/catalog/search/capabilities").get("item_collections") is not True:
+    path = "/catalog/search/capabilities"
+    features = client.cached_capabilities(path) if isinstance(client, SiloClient) else _get(client, path)
+    if _dict(features).get("item_collections") is not True:
         return None
-    response = _get(client, "/catalog/items/{}/collections".format(_id(content_id)))
+    response = _get(client, "/catalog/items/{}/collections".format(_id(content_id)),
+                    **({"library_id": library_id} if library_id else {}))
     return {"cards": section_collections({"collections": response.get("items")}),
             "preview": present.video_items(_list(response.get("preview_items")))[:ITEM_COLLECTION_PREVIEW]}
 

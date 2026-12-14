@@ -233,7 +233,7 @@ def _bandwidth_cap(options):
 class PlaybackSession:
     """Synchronous session core, independent of Kodi and exercised offline."""
 
-    def __init__(self, client, mode="auto", version="1.1.5", options=None):
+    def __init__(self, client, mode="auto", version="1.1.6", options=None):
         self.client, self.mode, self.version = client, mode, version
         self.options = dict(options or {})
         # /api/v2 calls this installation_id, but it identifies the SERVER.
@@ -263,7 +263,8 @@ class PlaybackSession:
         self.buffering_mode = bq.parse_mode(self.options.get("buffering_quality_mode"))
 
     def _negotiate(self):
-        capability = self.client.request("GET", "/playback/capabilities", None)
+        capability = (self.client.playback_capability() if hasattr(self.client, "playback_capability")
+                      else self.client.request("GET", "/playback/capabilities", None))
         if not isinstance(capability, dict) or capability.get("state") != "available" or capability.get("allowed") is not True:
             raise PlaybackError("Playback is not available for this profile on the server.")
         if 3 not in capability.get("protocol_versions", []):

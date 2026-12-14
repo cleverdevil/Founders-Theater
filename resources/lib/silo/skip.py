@@ -1,8 +1,8 @@
 """Intro, recap and credits skipping from Silo's per-file markers.
 
-Catalog versions carry ``intro`` and ``credits`` as ``{"start", "end"}`` in
-source seconds, and ``chapters`` whose titles can name a recap. The player
-runs on its own timeline: player seconds = source seconds - the plan's
+Watch metadata gives every marker in source seconds. Older catalog versions
+carry a single range per kind. Chapters can name a recap when neither does.
+The player runs on its own timeline: player seconds = source seconds - the plan's
 ``timeline_offset_seconds``. No Kodi dependency.
 """
 
@@ -39,12 +39,22 @@ def segments(version, offset=0.0):
         return []
     offset = _number(offset) or 0.0
     result = []
-    for kind in ("intro", "credits"):
+    # The watch feed can have two credit runs around a scene. Keep them separate.
+    for marker in version.get("marker_segments") or []:
+        if not isinstance(marker, dict) or marker.get("kind") not in LABELS:
+            continue
+        span = _span(marker.get("start_seconds"), marker.get("end_seconds"), offset)
+        if span:
+            result.append({"kind": marker["kind"], "start": span[0], "end": span[1]})
+    for kind in LABELS:
         marker = version.get(kind)
-        if isinstance(marker, dict):
-            span = _span(marker.get("start"), marker.get("end"), offset)
+        if isinstance(marker, dict) and not any(s["kind"] == kind for s in result):
+            span = _span(marker.get("start", marker.get("start_seconds")),
+                         marker.get("end", marker.get("end_seconds")), offset)
             if span:
                 result.append({"kind": kind, "start": span[0], "end": span[1]})
+    if any(s["kind"] == "recap" for s in result):
+        return sorted(result, key=lambda segment: segment["start"])
     chapters = version.get("chapters") if isinstance(version.get("chapters"), list) else []
     for chapter in chapters:
         if isinstance(chapter, dict) and RECAP_TITLE.match(str(chapter.get("title") or "")):
