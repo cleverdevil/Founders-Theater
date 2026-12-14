@@ -40,7 +40,7 @@
       </assets>
     </extension>
   </addon>
-  <addon id="script.founderstheater" name="Founders Theater" version="1.1.4" provider-name="slimshizn">
+  <addon id="script.founderstheater" name="Founders Theater" version="1.1.5" provider-name="slimshizn">
     <requires>
       <import addon="xbmc.python" version="3.0.1" />
       <import addon="xbmc.gui" version="5.17.0" />
@@ -55,8 +55,9 @@
       <disclaimer lang="en_GB">Founders Theater is not made or endorsed by the Silo project. Select HDR and Dolby Vision settings that your device and display support.</disclaimer>
       <license>AGPL-3.0-or-later</license>
       <platform>all</platform>
-      <news>v1.1.4 (2026-12-06)
-- The details page shows the same format badges as the Home card, such as Dolby Vision and DTS-HD (GitHub issue #3).</news>
+      <news>v1.1.5 (2026-12-14)
+- Silo 3500 introduced a preference for original audio when no language is set. Founders Theater now remembers the dub you choose for a movie or series until you select "Reset to automatic".
+- Automatic subtitles now use the language Silo identifies for untagged audio. This keeps full English subtitles from appearing unnecessarily over English audio.</news>
       <assets>
         <icon>resources/icon.png</icon>
       </assets>
