@@ -20,7 +20,7 @@ import time
 import uuid
 from datetime import datetime, timezone
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urljoin
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from . import present
@@ -36,60 +36,26 @@ ACCESS_FIELDS = ("is_child", "max_content_rating", "max_advisory_age", "require_
                  "library_restrictions_enabled", "allowed_library_ids", "max_playback_quality")
 CHOOSE_A_LIBRARY = "Select at least one library for this profile."
 
-# DiceBear presets, as the Silo apps offer them: preset:dicebear:<style>:<seed>.
-AVATAR_STYLES = (("fun-emoji", "Fun Emoji"), ("bottts-neutral", "Bottts"), ("pixel-art-neutral", "Pixel Art"),
-                 ("identicon", "Identicon"), ("initials", "Initials"))
-PRESETS_PER_BATCH = 18
-_ADJECTIVES = ("cosmic", "jelly", "starlight", "mango", "bubble", "neon", "marble", "comet", "snappy", "pepper",
-               "glimmer", "ripple", "pocket", "candy", "ember", "mochi", "sprout", "twinkle", "whiz", "plasma",
-               "mint", "velvet", "crunchy", "sunbeam", "toffee", "splash", "boomer", "lunar", "fizzy", "biscuit",
-               "rocket", "cobalt")
-_NOUNS = ("otter", "rocket", "fox", "cookie", "gecko", "bunny", "penguin", "puffin", "tiger", "panda", "saturn",
-          "wizard", "skater", "nebula", "robot", "pirate", "meteor", "sprite", "pebble", "nova", "dragon", "donut",
-          "parrot", "panther", "goblin", "muffin", "laser", "pickle", "falcon", "sunset", "toaster", "bandit")
-_SEED = re.compile(r"[^A-Za-z0-9-]+")
+# Silo serves these bundled PNGs without account or profile credentials.
+FARM_AVATARS = (
+    ("Animals", "cow hen pig sheep horse sheepdog cat duck goat donkey rabbit alpaca"),
+    ("Farmers", "bea otis june kit dev rosa max malik hana samir lou amina tala luis mei arun"),
+    ("Harvest", "corn pumpkin apple carrot"),
+    ("Buildings", "barn silo windmill farmhouse"),
+    ("Machines", "tractor harvester pickup loader"),
+)
 
 
-# ------------------------------------------------------------------ avatars
-
-def preset_ref(style, seed):
-    return "preset:dicebear:{}:{}".format(style, seed)
-
-
-def parse_preset(ref):
-    """(style, seed) for a DiceBear preset reference, else None."""
-    parts = str(ref or "").strip().split(":", 3)
-    if len(parts) != 4 or parts[0].lower() != "preset" or parts[1].lower() != "dicebear":
-        return None
-    style, seed = parts[2].strip(), parts[3].strip()
-    return (style, seed) if style and seed else None
-
-
-def preset_image(style, seed):
-    """PNG preview of a preset; the server serves SVG, which Kodi cannot draw."""
-    query = urlencode((("seed", seed), ("size", "128"), ("radius", "24"), ("backgroundType", "gradientLinear")))
-    return present.avatar_image("https://api.dicebear.com/9.x/{}/svg?{}".format(quote(style, safe=""), query))
-
-
-def initials_seed(name):
-    seed = _SEED.sub("-", str(name or "").strip()).strip("-")[:64]
-    return seed or "You"
-
-
-def preset_batch(style, batch=0, name=""):
-    """``[(ref, image_url)]`` for one page of a style's presets (Android's seeds)."""
-    if style == "initials":
-        seed = initials_seed(name)
-        return [(preset_ref(style, seed), preset_image(style, seed))]
-    if style not in dict(AVATAR_STYLES):
-        style = AVATAR_STYLES[0][0]
-    presets = []
-    for index in range(PRESETS_PER_BATCH):
-        adjective = _ADJECTIVES[(batch * 7 + index * 3 + len(style)) % len(_ADJECTIVES)]
-        noun = _NOUNS[(batch * 11 + index * 5 + len(style) * 2) % len(_NOUNS)]
-        seed = "{}-{}".format(adjective, noun)
-        presets.append((preset_ref(style, seed), preset_image(style, seed)))
-    return presets
+def avatar_choices(server_url):
+    """Group each official preset with its label, saved reference and server thumbnail."""
+    groups = []
+    for category, names in FARM_AVATARS:
+        choices = []
+        for name in names.split():
+            path = "/profile-avatars/farm-{}.png".format(name)
+            choices.append((name.title(), "preset:farm-" + name, urljoin(server_url, path)))
+        groups.append((category, choices))
+    return groups
 
 
 # --------------------------------------------------------------- household
@@ -137,7 +103,7 @@ def _profile_path(profile_id):
 
 def list_profiles(client):
     """The household with the server's feature flags (``max_advisory_age_supported`` …)."""
-    data = client.request("GET", "/profiles", profile=False)
+    data = client.profiles()
     return data if isinstance(data, dict) else {"items": []}
 
 

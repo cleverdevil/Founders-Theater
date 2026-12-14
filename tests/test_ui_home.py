@@ -319,6 +319,33 @@ class TopBarTests(unittest.TestCase):
         window.getControl(211).controlRight.assert_called_with(window.getControl(203))
         window.getControl(204).controlRight.assert_called_with(window.getControl(ui_home.AVATAR))
 
+    def test_live_update_keeps_the_current_card_and_waits_for_a_modal(self):
+        window = open_window(make_application([section("Films", start=1)]))
+        control = window.getControl(window.row_list(0))
+        control.getSelectedPosition.return_value = 1
+        window.live_sections([section("Films", start=0)])
+        control.selectItem.assert_called_with(2)
+        window.modal = True
+        window.live_sections([section("New")])
+        self.assertTrue(window.home_stale)
+        self.assertEqual(window.sections[0]["title"], "Films")
+
+    def test_badge_and_notification_menu_require_inbox_support(self):
+        window = open_window()
+        window.open_menu()
+        window.getControl(ui_home.INBOX).setVisible.assert_called_with(False)
+        window.feed = MagicMock(notifications=True)
+        window.show_count(125)
+        window.open_menu()
+        window.getControl(ui_home.INBOX).setVisible.assert_called_with(True)
+        self.assertEqual(window.properties["silo.unread"], "99+")
+        window.show_count(0)
+        self.assertEqual(window.properties["silo.unread"], "")
+        self.assertEqual(window.properties["silo.inbox"], "Notifications")
+        feed = window.feed
+        window.close()
+        feed.close.assert_called_once()
+
     def test_avatar_menu_results(self):
         for control_id, expected in ((610, "profile"), (611, "settings"), (612, "logout")):
             window = open_window()
@@ -1545,7 +1572,8 @@ class SkinTests(unittest.TestCase):
     def test_menu_rows_are_in_android_order(self):
         menu = next(control for control in self.tree.iter("control") if control.get("id") == "600")
         labels = [button.findtext("label") for button in menu.iter("control") if button.get("type") == "button"]
-        self.assertEqual(labels, ["Switch profile", "$INFO[Window.Property(silo.party_label)]", "Settings",
+        self.assertEqual(labels, ["Switch profile", "$INFO[Window.Property(silo.party_label)]",
+                                  "$INFO[Window.Property(silo.inbox)]", "Settings",
                                   "Edit home rows", "Switch server", "Sign out"])
 
     def control(self, control_id):

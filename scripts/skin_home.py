@@ -26,7 +26,8 @@ TABS = (("home", "Home", 210, 215, 124), ("movies", "Movies", 211, 216, 148),
         ("series", "Series", 212, 217, 140), ("for_you", "For You", 203, 206, 156),
         ("calendar", "Calendar", 204, 207, 172), ("requests", "Requests", 205, 208, 172))
 SEARCH_CHIPS = ((530, "video", "All", 112), (531, "movie", "Movies", 150), (532, "series", "Series", 140))
-MENU_ITEMS = ((610, "Switch profile"), (618, "$INFO[Window.Property(silo.party_label)]"), (611, "Settings"),
+MENU_ITEMS = ((610, "Switch profile"), (618, "$INFO[Window.Property(silo.party_label)]"),
+              (619, "$INFO[Window.Property(silo.inbox)]"), (611, "Settings"),
               (616, "Edit home rows"), (617, "Switch server"), (612, "Sign out"))
 # Top-bar panels (Android TvCascadeSelector / TvForYouSelector): they fade in a moment after a
 # tab takes focus and stay while focus is inside them. Python fills and places them.
@@ -249,7 +250,10 @@ def top_bar():
               label(0, 0, 56, 56, initials, "font25_title", TEXT, "center", condition="!" + avatar_focus),
               label(0, 0, 56, 56, initials, "font25_title", BLACK, "center", condition=avatar_focus),
               image(0, 0, 56, 56, "$INFO[Window.Property(silo.avatar)]", diffuse="mask_circle.png",
-                    aspect="scale", background=True)]
+                    aspect="scale", background=True),
+              image(30, -10, 40, 40, "circle.png", color="FFB22943",
+                    condition="!String.IsEmpty(Window.Property(silo.unread))"),
+              label(30, -10, 40, 40, "$INFO[Window.Property(silo.unread)]", "font12", "FFFFFFFF", "center")]
     return group(200, 0, 56, 1920, 64, [
         # The FT icon in the corner, the size of the avatar on the right.
         image(88, 4, 56, 56, "ft_icon.png", aspect="keep"),

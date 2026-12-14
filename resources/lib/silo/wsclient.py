@@ -1,12 +1,11 @@
-"""A small WebSocket client (RFC 6455) for Silo's Watch Party room socket and the
-playback session's control socket.
+"""A small WebSocket client (RFC 6455) for events, Watch Party and playback control.
 
 Kodi's Python has no WebSocket module, so this is one on ``socket`` and ``ssl``:
 text frames, fragments, ping and pong, close, and nothing else (no extensions).
 One thread reads with ``recv()``, which answers the server's pings as they come;
 ``send_text()`` and ``close()`` may be called from any thread.
 
-The upgrade carries no Origin, cookie or account headers: both sockets take a
+The upgrade carries no Origin, cookie or account headers: these sockets take a
 single-use ticket as a subprotocol, and native clients send no Origin.
 """
 
@@ -67,7 +66,8 @@ def connect(url, subprotocols, timeout=10.0, sock=None, context=None, key=None, 
     authority = host if parts.port is None else "{}:{}".format(host, parts.port)
     if ":" in host and not host.startswith("["):
         authority = "[{}]".format(host) + ("" if parts.port is None else ":{}".format(parts.port))
-    request = ["GET {} HTTP/1.1".format(parts.path or "/"), "Host: " + authority, "Upgrade: websocket",
+    target = (parts.path or "/") + ("?" + parts.query if parts.query else "")
+    request = ["GET {} HTTP/1.1".format(target), "Host: " + authority, "Upgrade: websocket",
                "Connection: Upgrade", "Sec-WebSocket-Key: " + key, "Sec-WebSocket-Version: 13",
                "Sec-WebSocket-Protocol: " + ", ".join(subprotocols), "", ""]
     sock.sendall("\r\n".join(request).encode("ascii"))

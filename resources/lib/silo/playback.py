@@ -233,7 +233,7 @@ def _bandwidth_cap(options):
 class PlaybackSession:
     """Synchronous session core, independent of Kodi and exercised offline."""
 
-    def __init__(self, client, mode="auto", version="1.1.6", options=None):
+    def __init__(self, client, mode="auto", version="1.2.0", options=None):
         self.client, self.mode, self.version = client, mode, version
         self.options = dict(options or {})
         # /api/v2 calls this installation_id, but it identifies the SERVER.
@@ -356,6 +356,14 @@ class PlaybackSession:
         return plan
 
     def _gate_start(self, body):
+        # A fresh probe applies to a start only. A changed installation owns different readings.
+        body.pop("bandwidth_estimate_kbps", None)
+        body.pop("bandwidth_estimate_source", None)
+        reading = self.options.get("connection_reading")
+        if (reading and reading[0] == self.installation_id and self.quality_preference == "auto"
+                and bq.CONNECTION_SPEED_FEATURE in self.server_features):
+            body["bandwidth_estimate_kbps"] = reading[1]
+            body["bandwidth_estimate_source"] = bq.SOURCE_PROBE
         learned = bq.learned_limit_for_mode(self.buffering_mode)
         if learned is not None:
             body["learned_limit"] = learned
@@ -897,6 +905,11 @@ class PlaybackController:
         def notify(message):
             xbmcgui.Dialog().notification("Silo", message, time=2500, sound=False)
 
+        def preview(position, duration):
+            from .ui_seek import open_preview
+
+            return open_preview(path, self.client, item["content_id"], effective, position, duration)
+
         return PlaybackExtras(
             player, item, version, plan, options, skip_button=SkipButton(path), up_next=UpNextCard(path),
             menu_factory=lambda: PlayerMenu(path), home=xbmcgui.Window(10000), notify=notify,
@@ -904,7 +917,7 @@ class PlaybackController:
             file_id=effective, save_setting=self.addon.setSetting, remember_subtitle=self.remember_subtitle,
             remember_audio=self.remember_audio,
             log=lambda event, position=None: log_event(event, position),
-            streak=self.streak, seek=seek, ai_enabled=ai_enabled)
+            streak=self.streak, seek=seek, ai_enabled=ai_enabled, open_preview=preview)
 
     def _show_transition(self, item, log_event):
         """Cover the screen from Play next until the next episode starts."""
@@ -1760,6 +1773,13 @@ class PlaybackController:
                     command = extras.tick(latest_sample[0], latest_sample[1], extras_total)
                 if command and command.get("native"):
                     xbmc.executebuiltin("ActivateWindow({})".format(command["native"]))
+                elif command and "seek_source" in command:
+                    buffering.on_seek()
+                    caching_since["seek"] = time.monotonic() + 10
+                    if server_anchored(session.plan):
+                        pending_reanchor.append(command["seek_source"])
+                    else:
+                        player.seekTime(max(0.0, command["seek_source"] - latest_sample[2]))
                 elif command and command.get("stop"):
                     self.next_action = command
                     if command["stop"] == "next":

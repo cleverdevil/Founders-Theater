@@ -507,6 +507,8 @@ class PlayerMenuWindow(xbmcgui.WindowXMLDialog):
         if qualities:
             current = next((label for value, label in qualities if value == self.context.get("quality")), "Auto")
             rows.append({"key": "quality", "label": "Quality", "value": current})
+        if context.get("seek_preview") and not party:
+            rows.append({"key": "seek_preview", "label": "Seek preview", "value": ""})
         if self.menu.speed_supported() and not party:
             rows.append({"key": "speed", "label": "Speed", "value": speed_label(self.menu.speed)})
         ok, result = jsonrpc("Player.GetViewMode")
@@ -670,6 +672,9 @@ class PlayerMenuWindow(xbmcgui.WindowXMLDialog):
             self.redraw()
         elif key == "chapter":
             player_call("seekTime", float(row["seconds"]))
+            self.dismiss()
+        elif key == "seek_preview":
+            self.menu.queue({"action": "seek_preview"})
             self.dismiss()
         elif key == "audio_track":
             if row["index"] != self.context.get("audio_index"):

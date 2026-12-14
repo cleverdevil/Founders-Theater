@@ -570,29 +570,28 @@ class CreateDeleteTests(unittest.TestCase):
 
 
 class AvatarTests(unittest.TestCase):
-    def test_presets_are_png_and_carry_preset_refs(self):
-        presets = svc.preset_batch("fun-emoji")
-        self.assertEqual(len(presets), svc.PRESETS_PER_BATCH)
-        ref, image = presets[0]
-        self.assertTrue(ref.startswith("preset:dicebear:fun-emoji:"))
-        self.assertIn("/9.x/fun-emoji/png?", image)
-        self.assertNotEqual(presets, svc.preset_batch("fun-emoji", 1))
-        self.assertEqual(svc.preset_batch("initials", name="Example Kid!")[0][0], "preset:dicebear:initials:Example-Kid")
+    def test_farm_presets_are_unique_same_server_png_and_carry_exact_refs(self):
+        groups = svc.avatar_choices("https://silo.example.invalid")
+        self.assertEqual([len(items) for _, items in groups], [12, 16, 4, 4, 4])
+        refs = {ref for _, items in groups for _, ref, _ in items}
+        self.assertEqual(len(refs), 40)
+        for _, items in groups:
+            for _, ref, url in items:
+                self.assertTrue(ref.startswith("preset:farm-"))
+                self.assertEqual(url, "https://silo.example.invalid/profile-avatars/" + ref[7:] + ".png")
 
-    def test_picker_shows_images_and_more_choices(self):
-        dialog = ScriptedDialog(selects=[1, 0, 3])
+    def test_picker_saves_the_previewed_farm_avatar(self):
+        dialog = ScriptedDialog(selects=[1, 2])
         application = make_application("1", dialog)
         manager = started(application)
         form = manager.form(manager.profiles[1])
         form.activate("avatar")
-        grid = [call for call in dialog.calls if call[0] == "select" and call[1] == "Choose an avatar"]
-        self.assertEqual(len(grid), 2)  # "More choices" showed a second page.
-        items = grid[1][2]
-        self.assertTrue(grid[1][4])
-        self.assertEqual(items[0].label, "More choices")
-        self.assertTrue(items[3].art["thumb"].startswith("https://api.dicebear.com/9.x/bottts-neutral/png?"))
-        self.assertEqual(form.state["avatar"], svc.preset_batch("bottts-neutral", 1)[2][0])
-        self.assertEqual(form.avatar_text(), "Bottts")
+        grid = next(call for call in dialog.calls if call[0] == "select" and call[1] == "Choose an avatar")
+        self.assertTrue(grid[4])
+        self.assertEqual(grid[2][2].label, "June")
+        self.assertEqual(grid[2][2].art["thumb"], "https://silo.example.invalid/profile-avatars/farm-june.png")
+        self.assertEqual(form.state["avatar"], "preset:farm-june")
+        self.assertEqual(form.avatar_text(), "June")
         manager.save(manager.profiles[1], form)
         self.assertEqual(application.client.writes()[-1][2], {"avatar": form.state["avatar"]})
 

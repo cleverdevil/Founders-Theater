@@ -18,7 +18,8 @@
 ## What it offers
 
 **Browse**
-- Home rows in your server's order, with a hero that follows the title you focus. Reorder or hide rows.
+- Home shows your rows in server order. Reorder or hide them to suit your profile. When Silo sends a library or watch progress update, Home refreshes and keeps the selected title in focus.
+- Open **Notifications** from your profile menu to see new episodes, open a title, show unread items or mark all as read. The badge on your avatar shows your unread count.
 - Movies and Series grids with library, sort in either direction, filters and an A–Z jump, plus each library's Recommended rows and Collections.
 - Rest on Movies, Series or For You for a menu: pick a library, then Recommended, Browse or Collections; or Recommendations, Favorites, Watchlist and History.
 - For You, Calendar, Watchlist, Favorites, History, and Requests when your server offers them.
@@ -39,7 +40,8 @@
 - Files with multiple episodes show a range such as S01E02–E03. Play Next continues with the first episode after that range.
 - Play next goes straight into the next episode in the version closest to the one you were watching, without asking which file, and in the quality you picked. It asks only when the episode doesn't offer that quality.
 - A player menu on the remote's Menu key: info, stats, quality, speed, aspect, sleep timer, audio, subtitles (including online search, AI translation and sync) and chapters.
-- Lowers quality automatically when playback keeps buffering, and tests your connection speed.
+- For a file with Silo thumbnails, open **Menu → Video → Seek preview**. Use Left and Right for 10-second steps or Up and Down for one minute. Press OK to seek or Back to cancel. Silo needs to have generated previews for that file.
+- Automatic quality can step down when playback keeps buffering. Between videos, Founders Theater checks when Silo allows a speed retest so the server can lift a temporary limit for the next video. On a limited data plan, turn on **Metered connection** in the Kodi add-on settings to skip speed tests and bandwidth estimates. An automatic check can use up to 100 MB.
 - Messages your server's admin sends to what you're watching show over the video, as does the server's notice before a restart. The admin can also pause, resume or stop it from the server's dashboard.
 - Theme music on title pages.
 
@@ -54,7 +56,7 @@
 
 **Your profiles and this device**
 - Sign in with an activation code or your username and password.
-- Household profiles, including PIN-protected ones, and profile management.
+- Manage household profiles and PINs. In **Manage profiles → Avatar**, pick one of 40 farm animals, farmers, crops, buildings and machines served by Silo.
 - Settings for your profile and for this device, and switching between several Silo servers.
 - Optionally opens when Kodi starts, and asks before exiting so Back can't close it by accident. The exit question can leave out Quit Kodi, for systems like OSMC where Kodi is the whole device.
 

@@ -6,7 +6,7 @@ from urllib.parse import quote
 
 import xbmcgui
 
-from . import catalog_controls as controls, present, svc_boxsets, svc_personal
+from . import catalog_controls as controls, inbox, live_home, present, svc_boxsets, svc_personal
 from .catalog_controls import SORTS, active_facets, filter_groups
 from .media import resume_position
 from .ui_common import (ACTION_DOWN, ACTION_LEFT, ACTION_MOUSE_MOVE, ACTION_RIGHT, ACTION_UP, BACK_ACTIONS,
@@ -76,8 +76,10 @@ SECTION_LABELS = {"recommended": "Recommended", "browse": "Browse", "collections
 
 MENU, MENU_PANEL = 600, 601
 # Avatar menu in Android order. Watchlist, Favorites and History are under For You, not here too.
-MENU_ORDER = (610, 618, 611, 616, 617, 612)
-MENU_ITEMS = {610: "profile", 618: "watch_party", 611: "settings", 616: "home_rows", 617: "server", 612: "logout"}
+INBOX = 619
+MENU_ORDER = (610, 618, INBOX, 611, 616, 617, 612)
+MENU_ITEMS = {610: "profile", 618: "watch_party", INBOX: "notifications", 611: "settings",
+              616: "home_rows", 617: "server", 612: "logout"}
 MENU_RESULTS = {610: "profile", 611: "settings", 617: "server", 612: "logout"}
 MENU_ROW = 72
 
@@ -148,6 +150,10 @@ class HomeWindow(xbmcgui.WindowXML):
         self.left_panel = False
         self.last_focus = None
         self.home_stale = False
+        self.feed = None
+        self.live_rows = WindowReads()
+        self.unread = WindowReads()
+        self.modal = False
         self.kind = "movie"
         self.library = None
         self.sort = "title"
@@ -184,6 +190,8 @@ class HomeWindow(xbmcgui.WindowXML):
             "silo.avatar": present.avatar_image(application.profile_avatar),
             "silo.profile_locked": "true" if self.locked() else "",
             "silo.menu": "",
+            "silo.inbox": "Notifications",
+            "silo.unread": "",
             "silo.panel": "",
             "silo.panel_single": "",
             "silo.rail": "",
@@ -199,8 +207,53 @@ class HomeWindow(xbmcgui.WindowXML):
         self.fill_rail()
         application.guard(self.load_home)
         self.show_home()
+        if hasattr(type(application.client), "background_client"):
+            self.feed = live_home.LiveFeed(application.client, self.live_update)
+            self.feed.start()
+
+    def stop_live(self):
+        if self.feed:
+            self.feed.close()
+            self.feed = None
+        self.live_rows.cancel()
+        self.unread.cancel()
+
+    def live_update(self, home, notifications):
+        feed = self.feed
+        if not feed or not feed.current():
+            return
+        if notifications:
+            self.unread.cancel()
+            self.unread.submit(self.application, lambda app: inbox.unread_count(app.client), self.show_count)
+        if home:
+            # If navigation cancels the read, the next visit must still catch up.
+            self.home_stale = True
+            if self.tab == "home" and not self.modal:
+                self.live_rows.cancel()
+                self.live_rows.submit(self.application, lambda app: app.home_sections(), self.live_sections)
+
+    def live_sections(self, sections):
+        if sections is None:
+            return
+        if self.tab != "home" or self.modal:
+            self.home_stale = True
+            return
+        if sections == self.all_sections:
+            self.home_stale = False
+            return
+        focus = self.focus_id()
+        card = self.card_at(focus)
+        if not self.replace_sections(sections, card) and card:
+            self.focus_tab()
+
+    def show_count(self, count):
+        if count is not None:
+            text = "99+" if count > 99 else str(count) if count else ""
+            self.setProperty("silo.unread", text)
+            self.setProperty("silo.inbox", "Notifications" + (" ({})".format(text) if text else ""))
 
     def close(self):
+        self.stop_live()
         self.pages.cancel()
         self.hero_debouncer.cancel()
         super().close()
@@ -245,6 +298,7 @@ class HomeWindow(xbmcgui.WindowXML):
             self.getControl(after).controlLeft(self.getControl(before))
 
     def set_tab(self, tab):
+        self.live_rows.cancel()
         self.pages.cancel()
         self.tab = tab
         self.generation += 1  # Pages still loading for the previous tab are dropped.
@@ -446,10 +500,15 @@ class HomeWindow(xbmcgui.WindowXML):
         self.setProperty("silo.party_label", "Return to the Watch Party"
                          if party is not None and getattr(party, "ended", None) is None else "Watch Party")
         self.getControl(610).setVisible(not locked)
-        shown = [control for control in MENU_ORDER if not (locked and control == 610)]
+        enabled = bool(self.feed and self.feed.notifications)
+        self.getControl(INBOX).setVisible(enabled)
+        shown = [control for control in MENU_ORDER
+                 if not (locked and control == 610 or control == INBOX and not enabled)]
         for index, control in enumerate(shown):
-            self.getControl(control).setPosition(16, 16 + MENU_ROW * index)
-        self.getControl(shown[0]).controlUp(self.getControl(shown[0]))
+            button = self.getControl(control)
+            button.setPosition(16, 16 + MENU_ROW * index)
+            button.controlUp(self.getControl(shown[max(0, index - 1)]))
+            button.controlDown(self.getControl(shown[min(index + 1, len(shown) - 1)]))
         self.getControl(MENU_PANEL).setHeight(32 + MENU_ROW * len(shown) - 8)
         self.menu_open = True
         self.setProperty("silo.menu", "true")
@@ -475,6 +534,12 @@ class HomeWindow(xbmcgui.WindowXML):
         elif control_id == 618:
             self.close_menu()
             self.run_modal(lambda: self.application.open_screen("watch_party"), AVATAR)
+        elif control_id == INBOX and self.feed and self.feed.notifications:
+            self.close_menu()
+            try:
+                self.run_modal(lambda: inbox.open_inbox(self.application), AVATAR)
+            finally:
+                self.live_update(False, True)
 
     # ------------------------------------------------------------ home rows
 
@@ -583,9 +648,14 @@ class HomeWindow(xbmcgui.WindowXML):
 
     def refresh_home(self, card=None):
         """Reload the rows (Android refreshes on resume); refocus the same card when it still exists."""
+        self.live_rows.cancel()
         sections = self.application.guard(self.application.home_sections)
         if sections is None:
             return False
+        return self.replace_sections(sections, card)
+
+    def replace_sections(self, sections, card):
+        self.home_stale = False
         self.all_sections = [section for section in sections if section.get("items")]
         self.apply_sections()
         if card is None or not self.sections:
@@ -1123,9 +1193,12 @@ class HomeWindow(xbmcgui.WindowXML):
         """Run a modal screen, then refresh home rows and return focus where it was."""
         card = self.card_at(focus) if self.tab == "home" else None
         self.last_focus = focus
+        self.modal = True
+        self.live_rows.cancel()
         try:
             callback()
         finally:
+            self.modal = False
             self.refresh_after(focus, card)
 
     def refresh_after(self, focus, card=None):

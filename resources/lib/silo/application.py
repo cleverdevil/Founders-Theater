@@ -61,6 +61,7 @@ class Application:
         self.monitor = xbmc.Monitor()
         self.store = None
         self.client = None
+        self.bandwidth = None
         self.profile = {}
         self.profile_name = ""
         self.profile_avatar = ""
@@ -94,6 +95,8 @@ class Application:
             xbmc.log("[Silo] Unexpected application error: " + error_location(exc), xbmc.LOGERROR)
             self.dialog.ok("Silo", "Silo could not continue. Check the Kodi log for diagnostics.")
         finally:
+            if getattr(self, "bandwidth", None):
+                self.bandwidth.suspend()
             self.leave_party()
             if home is not None:
                 home.clearProperty("silo.running")
@@ -249,6 +252,9 @@ class Application:
             pass
 
     def _run(self):
+        if getattr(self, "bandwidth", None):
+            self.bandwidth.suspend()
+            self.bandwidth = None
         server_url = self.addon.getSetting("server_url").strip()
         if self.store is None:
             self.store = SessionStore(self._session_path(server_url))
@@ -298,7 +304,10 @@ class Application:
             window = HomeWindow("SiloHome.xml", self.addon.getAddonInfo("path"),
                                 "Default", "1080i")
             window.application = self
-            window.doModal()
+            try:
+                window.doModal()
+            finally:
+                window.stop_live()
             action = window.result
             del window
             self.mark_active()
@@ -316,6 +325,8 @@ class Application:
                         self.store = None
                         self._run()
                         return
+                    if getattr(self, "bandwidth", None):
+                        self.bandwidth.check()
                     continue
                 else:
                     continue
@@ -348,9 +359,17 @@ class Application:
 
     def _recover_playback(self):
         from .recovery import start_recovery
+        from .svc_connection import ConnectionRecovery
 
         self.recovery_worker = start_recovery(self.client)
-        self.client.warm_playback()
+        if getattr(self, "bandwidth", None):
+            self.bandwidth.suspend()
+        if hasattr(type(self.client), "background_client"):
+            self.bandwidth = ConnectionRecovery(
+                self.client,
+                busy=lambda: self.monitor.abortRequested() or xbmc.getCondVisibility("Player.HasMedia"),
+                metered=lambda: self.addon.getSetting("metered_connection").lower() == "true")
+            self.bandwidth.check()
 
     def _connect(self, server_url):
         version = "".join(char for char in str(self.addon.getAddonInfo("version")) if char in "0123456789.")[:24]
@@ -925,10 +944,15 @@ class Application:
         theme = getattr(self, "_theme", None)
         if theme is not None:
             theme.suspend()
+        recovery = getattr(self, "bandwidth", None)
+        if recovery:
+            options["connection_reading"] = recovery.playback_starting()
         try:
             controller.play(selected_item, start_position=start_position, file_id=file_id, options=options,
                             exact_start=start_at is not None, transition=transition, **party_args)
         finally:
+            if recovery:
+                recovery.check()
             self._cache_playback_item(selected_item, file_id, getattr(controller, "last_result", None), picked_audio)
             action = getattr(controller, "next_action", None)
             playing_next = (isinstance(action, dict) and action.get("stop") == "next" and bool(action.get("item"))

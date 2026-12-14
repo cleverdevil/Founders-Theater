@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<window type="dialog">
+  <defaultcontrol always="true">100</defaultcontrol>
+  <coordinates><left>0</left><top>0</top></coordinates>
+  <animation effect="fade" start="0" end="100" time="120">WindowOpen</animation>
+  <controls>
+    <control type="image">
+      <left>636</left><top>522</top><width>648</width><height>474</height>
+      <texture border="24" colordiffuse="F015171C">panel.png</texture>
+    </control>
+    <control type="label">
+      <left>676</left><top>650</top><width>568</width><height>60</height>
+      <label>$INFO[Window.Property(silo.status)]</label>
+      <align>center</align><aligny>center</aligny><font>font13</font><textcolor>FFEEEEEE</textcolor>
+    </control>
+    <control type="grouplist" id="901">
+      <left>736</left><top>554</top><width>448</width><height>252</height>
+      <orientation>vertical</orientation><itemgap>0</itemgap>
+      <control type="group" id="902">
+        <left>0</left><top>0</top><width>448</width><height>252</height>
+        <control type="image" id="903">
+          <left>0</left><top>0</top><width>448</width><height>252</height>
+          <texture></texture><aspectratio>stretch</aspectratio>
+        </control>
+        <control type="image" id="906">
+          <left>0</left><top>0</top><width>1</width><height>1</height>
+          <texture colordiffuse="FF101113">white.png</texture>
+        </control>
+        <control type="image" id="907">
+          <left>0</left><top>0</top><width>1</width><height>1</height>
+          <texture colordiffuse="FF101113">white.png</texture>
+        </control>
+      </control>
+    </control>
+    <control type="label">
+      <left>676</left><top>811</top><width>568</width><height>53</height>
+      <label>$INFO[Window.Property(silo.time)]</label>
+      <align>center</align><aligny>center</aligny><font>font25_title</font><textcolor>FFFFFFFF</textcolor>
+    </control>
+    <control type="image">
+      <left>676</left><top>872</top><width>568</width><height>6</height>
+      <texture colordiffuse="55FFFFFF">white.png</texture>
+    </control>
+    <control type="image" id="905">
+      <left>676</left><top>872</top><width>1</width><height>6</height>
+      <texture colordiffuse="FF86DEC4">white.png</texture>
+    </control>
+    <control type="label">
+      <left>656</left><top>882</top><width>608</width><height>43</height>
+      <label>Left / Right   10 sec      Up / Down   1 min</label>
+      <align>center</align><aligny>center</aligny><font>font12</font><textcolor>FFCBCDCE</textcolor>
+    </control>
+    <control type="button" id="100">
+      <left>819</left><top>930</top><width>282</width><height>48</height>
+      <label>OK to seek</label><align>center</align><aligny>center</aligny>
+      <font>font13</font><textcolor>FF121416</textcolor><focusedcolor>FF121416</focusedcolor>
+      <texturefocus border="20" colordiffuse="FFEDEDED">pill52.png</texturefocus>
+      <texturenofocus border="20" colordiffuse="FFEDEDED">pill52.png</texturenofocus>
+      <onleft>100</onleft><onright>100</onright><onup>100</onup><ondown>100</ondown>
+    </control>
+  </controls>
+</window>

@@ -5,6 +5,8 @@ They follow the Silo Android TV "marquee" screens. The sign-in form itself
 lives in ``login.py``; this module only adds the windows around it.
 """
 
+from urllib.parse import urljoin
+
 import xbmcgui
 
 from . import present
@@ -329,7 +331,7 @@ class ProfileForm:
     lets a profile change on itself.
     """
 
-    def __init__(self, profile, manager, flags, dialog, libraries=None):
+    def __init__(self, profile, manager, flags, dialog, libraries=None, server_url=""):
         self.profile = profile
         self.manager = bool(manager)
         self.flags = flags if isinstance(flags, dict) else {}
@@ -337,7 +339,7 @@ class ProfileForm:
         self.load_libraries = libraries or (lambda: [])
         self.state = svc.form_state(profile)
         self.rating_touched = False
-        self.avatar_batch = 0
+        self.avatars = svc.avatar_choices(server_url)
         self._libraries = None
 
     def libraries(self):
@@ -348,9 +350,10 @@ class ProfileForm:
     # ------------------------------------------------------------ rows
 
     def avatar_text(self):
-        preset = svc.parse_preset(self.state["avatar"])
-        if preset:
-            return dict(svc.AVATAR_STYLES).get(preset[0], "Preset")
+        for _, choices in self.avatars:
+            for label, ref, _ in choices:
+                if ref == self.state["avatar"]:
+                    return label
         if self.state["avatar"]:
             return "Custom"
         return "None"
@@ -404,39 +407,28 @@ class ProfileForm:
             self.state["name"] = name.strip()[:svc.NAME_LIMIT]
 
     def edit_avatar(self):
-        styles = list(svc.AVATAR_STYLES)
-        labels = [label for _style, label in styles]
-        if self.state["avatar"]:
+        current = self.state["avatar"]
+        labels = [category for category, _ in self.avatars]
+        if current:
             labels.append("Remove avatar")
-        current = svc.parse_preset(self.state["avatar"])
-        preselect = next((index for index, (style, _label) in enumerate(styles)
-                          if current and current[0] == style), 0)
-        choice = self.dialog.select("Avatar style", labels, preselect=preselect)
+        group = next((i for i, (_, choices) in enumerate(self.avatars)
+                      if any(ref == current for _, ref, _ in choices)), 0)
+        choice = self.dialog.select("Avatar style", labels, preselect=group)
         if choice < 0:
             return
-        if choice >= len(styles):
+        if choice == len(self.avatars) and current:
             self.state["avatar"], self.state["avatar_url"] = None, ""
             return
-        style = styles[choice][0]
-        while True:
-            presets = svc.preset_batch(style, self.avatar_batch, self.state["name"])
-            if len(presets) == 1:
-                picked = presets[0]
-                break
-            items = [xbmcgui.ListItem(label="More choices")]
-            for index, (_ref, image) in enumerate(presets):
-                item = xbmcgui.ListItem(label="{} {}".format(styles[choice][1], index + 1))
-                item.setArt({"thumb": image, "icon": image})
-                items.append(item)
-            picked = self.dialog.select("Choose an avatar", items, useDetails=True)
-            if picked < 0:
-                return
-            if picked == 0:
-                self.avatar_batch += 1
-                continue
-            picked = presets[picked - 1]
-            break
-        self.state["avatar"], self.state["avatar_url"] = picked
+        choices = self.avatars[choice][1]
+        items = []
+        for name, _, image in choices:
+            item = xbmcgui.ListItem(label=name)
+            item.setArt({"thumb": image, "icon": image})
+            items.append(item)
+        selected = next((i for i, (_, ref, _) in enumerate(choices) if ref == current), 0)
+        picked = self.dialog.select("Choose an avatar", items, preselect=selected, useDetails=True)
+        if 0 <= picked < len(choices):
+            _, self.state["avatar"], self.state["avatar_url"] = choices[picked]
 
     def edit_pin(self):
         state = self.state
@@ -607,7 +599,7 @@ class ProfileManager:
         return self._libraries
 
     def form(self, profile):
-        return ProfileForm(profile, self.manager, self.flags, self.dialog, self.libraries)
+        return ProfileForm(profile, self.manager, self.flags, self.dialog, self.libraries, self.client.server_url)
 
     def save(self, profile, form):
         """Create or update; returns "" on success or the message to show."""
@@ -648,6 +640,8 @@ class ProfileManager:
                     token = None
             self.client.select_profile(profile["id"], token)
         if isinstance(updated, dict):
+            if updated.get("avatar_url"):
+                updated = dict(updated, avatar_url=urljoin(self.client.server_url, updated["avatar_url"]))
             application.profile = dict(current, **updated)
             application.profile_name = str(updated.get("name") or application.profile_name)
             application.profile_avatar = present.avatar_image(updated.get("avatar_url"))

@@ -96,18 +96,22 @@ class RelayTests(unittest.TestCase):
             return response.status, dict(response.headers), response.read()
 
     def test_kodi_gets_a_loopback_url_and_the_server_gets_the_sign_in(self):
-        local = self.relay.register(self.base + "/api/v2/stream/s1?st=signed", {"X-Route": "r"})
+        # A random base64url route can contain a short word, but never a dotted token.
+        token = "mock.account.token"
+        self.upstream.valid_token = self.client.store.values["access_token"] = token
+        stream = "/api/v2/stream/s1?st=signed.stream"
+        local = self.relay.register(self.base + stream, {"X-Route": "r"})
         self.assertTrue(local.startswith("http://127.0.0.1:{}/".format(self.relay.port)))
         self.assertTrue(local.endswith("/s1"))
-        self.assertNotIn("signed", local)  # Kodi logs the URL it plays; the token stays in the relay.
-        self.assertNotIn("old", local)
+        self.assertNotIn("signed.stream", local)  # Kodi logs the URL it plays; the token stays in the relay.
+        self.assertNotIn(token, local)
         status, headers, data = self.fetch(local)
         self.assertEqual((status, data), (200, BODY))
         self.assertEqual(headers["Content-Length"], str(len(BODY)))
         self.assertNotIn("Set-Cookie", headers)
         path, sent = self.upstream.seen[-1]
-        self.assertEqual(path, "/silo/api/v2/stream/s1?st=signed")
-        self.assertEqual((sent["Authorization"], sent["X-Profile-Id"], sent["X-Route"]), ("Bearer old", "p1", "r"))
+        self.assertEqual(path, "/silo" + stream)
+        self.assertEqual((sent["Authorization"], sent["X-Profile-Id"], sent["X-Route"]), ("Bearer " + token, "p1", "r"))
 
     def test_seeking_passes_byte_ranges_through(self):
         local = self.relay.register(self.base + "/api/v2/stream/s1?st=signed")

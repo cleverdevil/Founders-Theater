@@ -499,7 +499,12 @@ class SiloClient:
         return self.request("GET", "/account/me", profile=False)
 
     def profiles(self):
-        return self.request("GET", "/profiles", profile=False)
+        data = self.request("GET", "/profiles", profile=False)
+        if isinstance(data, dict):
+            for profile in data.get("items") or []:
+                if isinstance(profile, dict) and profile.get("avatar_url"):
+                    profile["avatar_url"] = self.image_url(profile, "avatar")
+        return data
 
     def update_profile(self, profile_id, changes):
         """Change the active profile's own playback preferences."""

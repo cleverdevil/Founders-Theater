@@ -6798,19 +6798,38 @@
           <aspectratio scalediffuse="false">scale</aspectratio>
           <texture diffuse="mask_circle.png" background="true">$INFO[Window.Property(silo.avatar)]</texture>
         </control>
+        <control type="image">
+          <left>30</left>
+          <top>-10</top>
+          <width>40</width>
+          <height>40</height>
+          <texture colordiffuse="FFB22943">circle.png</texture>
+          <visible>!String.IsEmpty(Window.Property(silo.unread))</visible>
+        </control>
+        <control type="label">
+          <left>30</left>
+          <top>-10</top>
+          <width>40</width>
+          <height>40</height>
+          <font>font12</font>
+          <textcolor>FFFFFFFF</textcolor>
+          <align>center</align>
+          <aligny>center</aligny>
+          <label>$INFO[Window.Property(silo.unread)]</label>
+        </control>
       </control>
     </control>
     <control type="group" id="600">
       <left>1352</left>
       <top>128</top>
       <width>480</width>
-      <height>456</height>
+      <height>528</height>
       <visible>!String.IsEmpty(Window.Property(silo.menu))</visible>
       <control type="image" id="601">
         <left>0</left>
         <top>0</top>
         <width>480</width>
-        <height>456</height>
+        <height>528</height>
         <texture border="24">panel.png</texture>
       </control>
       <control type="button" id="610">
@@ -6848,13 +6867,32 @@
         <texturefocus colordiffuse="FFEDEDED" border="16">round16.png</texturefocus>
         <texturenofocus/>
         <onup>610</onup>
-        <ondown>611</ondown>
+        <ondown>619</ondown>
         <onleft>618</onleft>
         <onright>618</onright>
       </control>
-      <control type="button" id="611">
+      <control type="button" id="619">
         <left>16</left>
         <top>160</top>
+        <width>448</width>
+        <height>64</height>
+        <label>$INFO[Window.Property(silo.inbox)]</label>
+        <font>font25_title</font>
+        <textcolor>FFEDEDED</textcolor>
+        <focusedcolor>FF000000</focusedcolor>
+        <align>left</align>
+        <aligny>center</aligny>
+        <textoffsetx>24</textoffsetx>
+        <texturefocus colordiffuse="FFEDEDED" border="16">round16.png</texturefocus>
+        <texturenofocus/>
+        <onup>618</onup>
+        <ondown>611</ondown>
+        <onleft>619</onleft>
+        <onright>619</onright>
+      </control>
+      <control type="button" id="611">
+        <left>16</left>
+        <top>232</top>
         <width>448</width>
         <height>64</height>
         <label>Settings</label>
@@ -6866,14 +6904,14 @@
         <textoffsetx>24</textoffsetx>
         <texturefocus colordiffuse="FFEDEDED" border="16">round16.png</texturefocus>
         <texturenofocus/>
-        <onup>618</onup>
+        <onup>619</onup>
         <ondown>616</ondown>
         <onleft>611</onleft>
         <onright>611</onright>
       </control>
       <control type="button" id="616">
         <left>16</left>
-        <top>232</top>
+        <top>304</top>
         <width>448</width>
         <height>64</height>
         <label>Edit home rows</label>
@@ -6892,7 +6930,7 @@
       </control>
       <control type="button" id="617">
         <left>16</left>
-        <top>304</top>
+        <top>376</top>
         <width>448</width>
         <height>64</height>
         <label>Switch server</label>
@@ -6911,7 +6949,7 @@
       </control>
       <control type="button" id="612">
         <left>16</left>
-        <top>376</top>
+        <top>448</top>
         <width>448</width>
         <height>64</height>
         <label>Sign out</label>

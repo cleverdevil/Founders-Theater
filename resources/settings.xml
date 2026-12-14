@@ -96,6 +96,11 @@
           <default>true</default>
           <control type="toggle" />
         </setting>
+        <setting id="metered_connection" type="boolean" label="32121" help="32122">
+          <level>0</level>
+          <default>false</default>
+          <control type="toggle" />
+        </setting>
         <setting id="stop_on_back" type="boolean" label="32101" help="32102">
           <level>0</level>
           <default>true</default>

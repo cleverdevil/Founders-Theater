@@ -55,6 +55,13 @@ class HandshakeTests(unittest.TestCase):
         return wsclient.connect("wss://silo.example/api/v2/watch-together/rooms/r1/ws",
                                 ["silo.room.v2", "silo.ticket.abc"], sock=self.client, key=KEY)
 
+    def test_events_upgrade_preserves_the_channel_query(self):
+        self.peer.sendall(upgrade(protocol="silo.events.v2"))
+        wsclient.connect("ws://silo.example/api/v2/events/ws?channels=catalog,user_state",
+                         ["silo.events.v2", "silo.ticket.once"], sock=self.client, key=KEY)
+        first = self.peer.recv(4096).split(b"\r\n")[0]
+        self.assertEqual(first, b"GET /api/v2/events/ws?channels=catalog,user_state HTTP/1.1")
+
     def test_the_upgrade_offers_both_protocols_and_no_credentials(self):
         connection = self.connect(upgrade())
         request = self.peer.recv(4096).decode()

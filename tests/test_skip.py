@@ -164,6 +164,21 @@ class Menu:
 
 
 class ExtrasTests(unittest.TestCase):
+    def test_preview_uses_source_time_and_only_seeks_when_confirmed(self):
+        for choice in (None, 0, 60):
+            extras = self.extras()
+            extras.update_plan({"timeline": {"timeline_offset_seconds": 200}})
+            extras.open_preview = MagicMock()
+            window = extras.open_preview.return_value
+            extras.menu = self.menu
+            self.menu.intents = [{"action": "seek_preview"}]
+            self.assertIsNone(extras.tick(30, total=800))
+            extras.open_preview.assert_called_once_with(230, 1000)
+            window.finished, window.chosen = True, choice
+            self.assertEqual(extras.tick(31, total=800), {"seek_source": choice} if choice is not None else None)
+            self.player.seekTime.assert_not_called()
+            window.close.assert_called_once()
+
     def test_up_next_waits_for_the_last_credits_after_a_scene(self):
         extras = self.extras()
         extras.version = {"marker_segments": [

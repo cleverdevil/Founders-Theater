@@ -176,6 +176,8 @@ def menu_context(item, version, plan, versions, file_id, options, sleep_minutes,
         "versions": [{"file_id": entry["file_id"], "label": version_label(entry)} for entry in versions],
         "file_id": file_id,
         "chapters": chapters_for(version, offset),
+        "seek_preview": bool(effective and item.get("content_id")
+                             and (version or {}).get("trickplay_available") is not False),
         "is_episode": episode,
         "auto_next": bool(options.get("auto_next", True)),
         "skip_prompts": bool(options.get("skip_prompts", True)),
@@ -202,7 +204,7 @@ class PlaybackExtras:
                  menu_factory=None, home=None, notify=None, next_lookup=None, image=None,
                  versions=(), file_id=None, save_setting=None, log=None, clock=time.monotonic,
                  remember_subtitle=None, remember_audio=None,
-                 streak=None, seek=None, ai_enabled=None):
+                 streak=None, seek=None, ai_enabled=None, open_preview=None):
         self.player = player
         self.item, self.version, self.plan = item, version or {}, plan or {}
         self.options = dict(options or {})
@@ -219,6 +221,7 @@ class PlaybackExtras:
         self.clock = clock
         self.streak = streak if streak is not None else WatchStreak()
         self.seek = seek or self.player.seekTime
+        self.open_preview, self.preview = open_preview, None
         self.ai_enabled, self.ai_translate = ai_enabled, None
         self.quality = str(self.options.get("quality_preference") or "auto")
         self.lead = float(_positive_int(self.options.get("next_up_lead"), int(UP_NEXT_LEAD_SECONDS)) or UP_NEXT_LEAD_SECONDS)
@@ -240,6 +243,7 @@ class PlaybackExtras:
 
     def update_plan(self, plan, quality=None):
         """The server replaced the stream: markers move with its timeline."""
+        self.close_preview()
         self.plan = plan or {}
         if quality:
             self.quality = quality
@@ -434,6 +438,8 @@ class PlaybackExtras:
             action = intent.get("action")
             if action == "version" and intent.get("file_id") and intent["file_id"] != self.file_id:
                 command = {"stop": "version", "file_id": intent["file_id"], "position": position + self.offset}
+            elif action == "seek_preview" and self.open_preview and not self.options.get("party"):
+                command = {"preview": True}
             elif action == "sleep":
                 minutes = max(0, int(intent.get("minutes") or 0))
                 self.sleep_deadline = now + minutes * 60 if minutes else None
@@ -490,13 +496,35 @@ class PlaybackExtras:
         position = _number(position)
         if position is None:
             return None
-        command = self._menu_tick(position, now)
+        command = None if self.preview else self._menu_tick(position, now)
         if command is not None and "stop" in command:
             return command
         if self.sleep_deadline is not None and now >= self.sleep_deadline:
             self.sleep_deadline = None
             self.log("sleep_timer", position)
             return {"stop": "sleep"}
+        if command and command.get("preview"):
+            duration = (_number((self.plan.get("source") or {}).get("duration_seconds"))
+                        or _number(self.version.get("duration")) or ((_number(total) or 0) + self.offset))
+            if duration > 1:
+                try:
+                    self.preview = self.open_preview(position + self.offset, duration)
+                except (OSError, RuntimeError, ImportError, ValueError):
+                    self.preview = None
+            if not self.preview:
+                self.notify("Seek preview unavailable")
+            return None
+        if self.preview:
+            try:
+                self.preview.poll()
+                if self.preview.finished:
+                    target = self.preview.chosen
+                    self.close_preview()
+                    if target is not None:
+                        return {"seek_source": target}
+            except (RuntimeError, ValueError, TypeError, AttributeError):
+                self.close_preview()
+            return None
         if not paused:
             self._skip_tick(position, total, now)
             stop = self._up_next_tick(position, total, now)
@@ -504,7 +532,16 @@ class PlaybackExtras:
                 return stop
         return command
 
+    def close_preview(self):
+        if self.preview:
+            try:
+                self.preview.close()
+            except RuntimeError:
+                pass
+            self.preview = None
+
     def close(self):
+        self.close_preview()
         for overlay in (self.skip_button, self.up_next):
             if overlay is not None:
                 try:

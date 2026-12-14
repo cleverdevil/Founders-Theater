@@ -476,6 +476,14 @@ class InfoAndStatsTests(MenuTestCase):
 class VideoTabTests(MenuTestCase):
     VERSIONS = [{"file_id": "f1", "label": "4K HDR"}, {"file_id": "f2", "label": "1080p"}]
 
+    def test_seek_preview_hands_control_to_the_playback_loop(self):
+        window = self.open(tab="video", seek_preview=True)
+        self.click_row(window, "Seek preview")
+        self.assertEqual(self.menu.take_result(), [{"action": "seek_preview"}])
+        self.assertFalse(self.menu.is_open())
+        window = self.open(tab="video", seek_preview=True, party=True)
+        self.assertNotIn("Seek preview", [label for label, _ in self.rows(window)])
+
     def test_rows_for_an_episode_with_versions(self):
         KODI.rpc["Player.GetViewMode"] = {"viewmode": "zoom"}
         window = self.open(tab="video", versions=self.VERSIONS, sleep_minutes=25)

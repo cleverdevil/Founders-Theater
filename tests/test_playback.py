@@ -173,6 +173,21 @@ class FakeClient:
 
 
 class PlaybackSessionTests(unittest.TestCase):
+    def test_only_automatic_starts_on_the_same_server_send_a_fresh_connection_reading(self):
+        for identity, mode, enabled in ((True, "auto", True), (False, "auto", True), (True, "720p", True),
+                                        (True, "auto", False)):
+            client = FakeClient()
+            if enabled:
+                client.capabilities["features"].extend(["buffering_quality_v1", "connection_speed_v1"])
+            key = client.capabilities["installation_id"] if identity else "previous"
+            session = PlaybackSession(client, options={"connection_reading": (key, 40000), "quality_preference": mode})
+            session.start("42")
+            fields = session.start_body
+            sent = enabled and mode == "auto" and identity
+            self.assertEqual(fields.get("bandwidth_estimate_kbps"), 40000 if sent else None)
+            self.assertEqual(fields.get("bandwidth_estimate_source"), "probe" if sent else None)
+            session.stop()
+
     def test_start_payload_has_required_v3_fields_and_preserves_opaque_ids(self):
         client = FakeClient()
         session = PlaybackSession(client, "p7_fel")

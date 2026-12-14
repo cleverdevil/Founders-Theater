@@ -29,6 +29,7 @@ DEFAULTS = {
     "still_watching": 3,
     "next_up_lead": 30,
     "max_bitrate": 0,
+    "metered_connection": False,
     # Opening Founders Theater when Kodi starts (startup.py).
     "open_on_start": False,
     "open_on_any_screen": True,
@@ -41,7 +42,7 @@ DEFAULTS = {
 
 BOOLEANS = ("show_plot", "auto_next", "skip_prompts", "player_menu_key", "hide_spoilers", "stop_on_back",
             "online_tv_themes", "open_on_start", "open_on_any_screen", "confirm_exit",
-            "hide_quit_kodi")
+            "hide_quit_kodi", "metered_connection")
 
 CHOICES = {
     "sign_in_method": ("code", "password"),
