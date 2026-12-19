@@ -17,7 +17,7 @@ from urllib.parse import quote, urlsplit
 import xbmc
 import xbmcgui
 
-from . import media, present, svc_boxsets, svc_browse, svc_party, svc_personal, svc_shuffle
+from . import media, prerolls, present, svc_boxsets, svc_browse, svc_party, svc_personal, svc_shuffle
 from .api import ApiError
 from .present import is_unwatched, language_name
 from .media import (available_versions, default_version, format_time, is_multipart, resume_position,
@@ -28,6 +28,9 @@ from .ui_common import (ACTION_DOWN, ACTION_LEFT, ACTION_RIGHT, ACTION_UP, BACK_
 
 PLAY, RESUME, VERSION, START_OVER, NEXT_UP, SUBTITLES = 100, 101, 103, 104, 105, 106
 WATCHLIST, FAVORITE, MORE, AUDIO = 107, 108, 109, 110
+# On a movie when a NeXroll server is set: play from the beginning the other way round from the
+# Prerolls setting (with prerolls when it is off, without when it is on).
+PREROLLS = 111
 # Read more opens the full synopsis when it is longer than the three lines the hero shows.
 READ_MORE, PLOT_PREVIEW = 112, 230
 SEASONS, EPISODES, CAST, SIMILAR, BOXSET, EXTRAS, FACTS, COLLECTIONS = 510, 520, 530, 540, 550, 560, 570, 580
@@ -36,7 +39,7 @@ COLLECTIONS_GROUP = 4600
 SUPERTITLE, TITLE, TITLE2 = 1101, 1102, 1103
 CHIP, CHIP_LABEL, BADGE, BADGE_LABEL, META = 1201, 1202, 1211, 1221, 1230
 # A button's group id is 1300 + its id; the order is the on-screen order.
-BUTTON_ORDER = (NEXT_UP, PLAY, RESUME, START_OVER, VERSION, AUDIO, SUBTITLES, WATCHLIST, FAVORITE, MORE)
+BUTTON_ORDER = (NEXT_UP, PLAY, PREROLLS, RESUME, START_OVER, VERSION, AUDIO, SUBTITLES, WATCHLIST, FAVORITE, MORE)
 CAPSULES = (NEXT_UP, PLAY)
 # Android puts a movie's box set between the trailers and More Like This, and its collections
 # row below the box set; a series has its collections row right below Cast & Crew.
@@ -463,6 +466,9 @@ class DetailsWindow(xbmcgui.WindowXML):
                 self.reload_episodes()
         elif control_id in (PLAY, RESUME, START_OVER):
             self.play_target({PLAY: None, RESUME: True, START_OVER: False}[control_id])
+        elif control_id == PREROLLS:
+            # From the beginning (prerolls only play there), the other way round from the setting.
+            self.play_target(False, prerolls=not self.application.options().get("prerolls"))
         elif control_id == SEASONS:
             self.season_settle.cancel()
             self.season_settled()
@@ -496,12 +502,15 @@ class DetailsWindow(xbmcgui.WindowXML):
         position = self.getControl(control_id).getSelectedPosition()
         return items[position] if 0 <= position < len(items) else None
 
-    def play_target(self, resume):
+    def play_target(self, resume, prerolls=None):
         """Play what the page plays (see target()) as the page shows it: the version on screen
-        (Version changes it), and a track picked with Audio; otherwise preferences decide."""
-        audio = {"audio_index": self.audio_index} if self.audio_source == "picked" else {}
+        (Version changes it), and a track picked with Audio; otherwise preferences decide.
+        ``prerolls`` True/False overrides the Prerolls setting for this start."""
+        extra = {"audio_index": self.audio_index} if self.audio_source == "picked" else {}
+        if prerolls is not None:
+            extra["with_prerolls"] = bool(prerolls)
         file_id = self.application.play(self.target(), resume=resume, file_id=self.selected_file_id,
-                                        subtitle_index=self.subtitle_index, **audio)
+                                        subtitle_index=self.subtitle_index, **extra)
         if file_id is not None:
             self.refresh(file_id, after_playback=True)
 
@@ -718,12 +727,16 @@ class DetailsWindow(xbmcgui.WindowXML):
         # On a series or season page the Next Up capsule plays the next-up episode, and the
         # circles after it act on that episode once its detail is read.
         playable = bool(target) and bool(self.application.is_playable(target))
-        start_first = self.application.options()["resume_behavior"] == "start"
+        options = self.application.options()
+        start_first = options["resume_behavior"] == "start"
         has_file = self.selected_file_id is not None
+        self.prerolls_on = bool(options.get("prerolls"))
         self.play_label = "Resume " + format_time(resume) if self.can_resume and not start_first else "Play"
         shown = {
             NEXT_UP: bool(self.plays_next_up() and self.item.get("play_content_id")),
             PLAY: playable and not self.plays_next_up(),
+            PREROLLS: (playable and not self.plays_next_up() and target.get("type") == "movie"
+                       and bool(prerolls.normalize_url(options.get("nexroll_url")))),
             # With "start", Play starts over, so Resume needs its own button.
             RESUME: self.can_resume and start_first,
             START_OVER: self.can_resume,
@@ -737,6 +750,8 @@ class DetailsWindow(xbmcgui.WindowXML):
         marks = svc_personal.state(self.item)
         set_properties(self, {
             "silo.playable": "true" if shown[PLAY] else "",
+            "silo.prerolls_button": "true" if shown[PREROLLS] else "",
+            "silo.prerolls_on": "true" if self.prerolls_on else "",
             "silo.choosers": "true" if playable else "",
             "silo.play_label": self.play_label,
             "silo.resume_button": "true" if shown[RESUME] else "",
@@ -747,7 +762,7 @@ class DetailsWindow(xbmcgui.WindowXML):
             "silo.favorite": "true" if marks["favorite"] else "",
         })
         self.update_next_up_label()
-        needs_file = (PLAY, RESUME, START_OVER, VERSION)
+        needs_file = (PLAY, PREROLLS, RESUME, START_OVER, VERSION)
         self.visible_buttons = [control_id for control_id in BUTTON_ORDER if shown[control_id]]
         self.focusable_buttons = [control_id for control_id in self.visible_buttons
                                   if has_file or control_id not in needs_file]
@@ -803,6 +818,9 @@ class DetailsWindow(xbmcgui.WindowXML):
             return self.resume_label
         if control_id == START_OVER:
             return "Start over"
+        if control_id == PREROLLS:
+            verb = "Start over" if self.can_resume else "Play"
+            return verb + (" without prerolls" if getattr(self, "prerolls_on", False) else " with prerolls")
         if control_id == VERSION:
             version = default_version(self.target(), preferred_file_id=self.selected_file_id)
             return "Version: " + version_label(version) if version else ""

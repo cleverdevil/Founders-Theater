@@ -850,7 +850,8 @@ class Application:
         self._after_playback_item = (self._playback_item_key(item, file_id), detail)
 
     def play(self, item, resume=None, file_id=None, subtitle_index=AUTO, start_at=None, auto_next=True,
-             audio_index=AUTO, quality=None, transition=None, fresh=False, party=None, party_menu=None):
+             audio_index=AUTO, quality=None, transition=None, fresh=False, party=None, party_menu=None,
+             with_prerolls=None):
         """Generic Play follows preferences; explicit Resume/Start keeps its intent.
 
         Return the chosen file so the detail screen can retain it after refresh.
@@ -864,6 +865,8 @@ class Application:
         this very call, which saves reading a one-file title a second time.
         ``party`` is a Watch Party binding (party_sync.RoomPlayback) and ``party_menu``
         what Back opens during the party; see PlaybackController.play.
+        ``with_prerolls`` True or False overrides the Prerolls setting for this start (the details
+        page's preroll button); None follows the setting.
         """
         if not self.is_playable(item):
             return None
@@ -871,6 +874,8 @@ class Application:
         options = dict(self.options(), auto_skip=self.auto_skip(),
                        quality_preference=(self.profile or {}).get("quality_preference") or "auto",
                        buffering_quality_mode=self.server_setting("playback.buffering_quality_mode"))
+        if with_prerolls is not None:
+            options["prerolls"] = bool(with_prerolls)
         if not auto_next:
             # Shuffle and extras pick what plays next themselves.
             options["auto_next"] = False

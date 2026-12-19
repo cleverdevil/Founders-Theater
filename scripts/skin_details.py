@@ -57,6 +57,9 @@ MARKS = has("silo.marks")
 BUTTONS = (
     (105, "capsule", "icon_play.png", has("silo.continue"), None),
     (100, "capsule", "icon_play.png", has("silo.playable"), ENABLED),
+    # NeXroll prerolls the other way round from the setting: a film strip, struck through when it plays without.
+    (111, "circle", ("swap", "icon_preroll.png", "icon_preroll_off.png", "silo.prerolls_on"), has("silo.prerolls_button"),
+     ENABLED),
     (101, "circle", "icon_resume.png", has("silo.resume_button"), ENABLED),
     (104, "circle", "icon_restart.png", has("silo.resume"), ENABLED),
     (103, "circle", "icon_versions.png", has("silo.multi_version"), ENABLED),

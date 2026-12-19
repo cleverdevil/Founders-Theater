@@ -273,6 +273,25 @@ def draw_more(draw, s):
         draw.ellipse([s * x - s * 0.07, s * 0.43, s * x + s * 0.07, s * 0.57], fill=OPAQUE)
 
 
+def draw_preroll(draw, s):
+    """A film strip: a frame with sprocket holes along both edges (NeXroll prerolls)."""
+    w = int(s * 0.075)
+    draw.rounded_rectangle([s * 0.14, s * 0.18, s * 0.86, s * 0.82], s * 0.07, outline=OPAQUE, width=w)
+    for x in (0.30, 0.70):
+        _stroke(draw, [(s * x, s * 0.24), (s * x, s * 0.76)], w)
+    for y in (0.31, 0.50, 0.69):
+        for x in (0.22, 0.78):
+            draw.rectangle([s * (x - 0.03), s * (y - 0.035), s * (x + 0.03), s * (y + 0.035)], fill=OPAQUE)
+
+
+def draw_preroll_off(draw, s):
+    """The film strip struck through: play without prerolls."""
+    draw_preroll(draw, s)
+    gap = int(s * 0.17)
+    draw.line([(s * 0.12, s * 0.12), (s * 0.88, s * 0.88)], fill=WHITE + (0,), width=gap)
+    _stroke(draw, [(s * 0.14, s * 0.14), (s * 0.86, s * 0.86)], int(s * 0.075))
+
+
 def draw_shuffle(draw, s):
     w = int(s * 0.075)
     _stroke(draw, [(s * 0.16, s * 0.30), (s * 0.34, s * 0.30), (s * 0.62, s * 0.70), (s * 0.78, s * 0.70)], w)
@@ -359,6 +378,8 @@ def textures():
         "icon_heart_filled.png": icon(draw_heart_filled),
         "icon_more.png": icon(draw_more),
         "icon_shuffle.png": icon(draw_shuffle),
+        "icon_preroll.png": icon(draw_preroll),
+        "icon_preroll_off.png": icon(draw_preroll_off),
     }
 
 

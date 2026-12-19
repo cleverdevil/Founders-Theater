@@ -251,6 +251,40 @@ class DetailsWindowTests(unittest.TestCase):
         window.onFocus(100)
         self.assertEqual(window.properties["silo.hint"], "")
 
+    def test_preroll_button_shows_on_movies_only_with_a_nexroll_server(self):
+        window = self.window(movie_item(0))
+        window.onInit()
+        self.assertNotIn(111, window.visible_buttons)
+        self.assertEqual(window.properties["silo.prerolls_button"], "")
+        self.app.options.return_value.update(nexroll_url="http://nexroll.lan:9393")
+        window.update_actions()
+        self.assertEqual(window.visible_buttons, [100, 111] + MARKS)
+        self.assertEqual(window.properties["silo.prerolls_button"], "true")
+        series = self.series_window()
+        self.assertNotIn(111, series.visible_buttons)
+
+    def test_preroll_button_plays_from_the_start_the_other_way_round_from_the_setting(self):
+        self.app.options.return_value.update(nexroll_url="http://nexroll.lan:9393", prerolls=False)
+        self.app.play.return_value = None
+        window = self.window(movie_item(0))
+        window.onInit()
+        window.onFocus(111)
+        self.assertEqual(window.properties["silo.hint"], "Play with prerolls")
+        self.assertEqual(window.properties["silo.prerolls_on"], "")
+        window.onClick(111)
+        self.app.play.assert_called_once_with(window.item, resume=False, file_id="file-a", subtitle_index=None,
+                                              with_prerolls=True)
+        self.app.options.return_value.update(prerolls=True)
+        window = self.window(movie_item(4000))
+        window.onInit()
+        self.assertEqual(window.visible_buttons, [100, 111, 104] + MARKS)
+        self.assertEqual(window.properties["silo.prerolls_on"], "true")
+        window.onFocus(111)
+        self.assertEqual(window.properties["silo.hint"], "Start over without prerolls")
+        window.onClick(111)
+        self.assertIs(self.app.play.call_args.kwargs["with_prerolls"], False)
+        self.assertIs(self.app.play.call_args.kwargs["resume"], False)
+
     def subtitled_item(self, multiple=True):
         item = movie_item(multiple=multiple)
         item["versions"][0]["subtitle_tracks"] = [

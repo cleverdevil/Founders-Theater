@@ -276,6 +276,19 @@ class ApplicationFlowTests(unittest.TestCase):
             self.assertEqual(self.app.play(movie_item(), resume=False), "file-a")
         player.return_value.play.assert_not_called()
 
+    def test_the_details_preroll_button_overrides_the_setting_for_one_start(self):
+        self.app.client.item.return_value = movie_item()
+        options = dict(self.app.options(), prerolls=False, nexroll_url="http://nexroll.lan:9393")
+        with patch.object(self.app, "options", return_value=options), \
+                patch.object(application_module.prerolls, "run", return_value=True) as run, \
+                patch.object(application_module, "PlaybackController"):
+            self.app.play(movie_item(), resume=False, with_prerolls=True)
+            run.assert_called_once()
+            run.reset_mock()
+            options["prerolls"] = True
+            self.app.play(movie_item(), resume=False, with_prerolls=False)
+            run.assert_not_called()
+
     def test_prerolls_off_never_ask_nexroll(self):
         self.app.client.item.return_value = movie_item()
         with patch.object(application_module.prerolls, "run") as run, \
