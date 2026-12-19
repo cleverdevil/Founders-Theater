@@ -44,6 +44,7 @@
 - Automatic quality can step down when playback keeps buffering. Between videos, Founders Theater checks when Silo allows a speed retest so the server can lift a temporary limit for the next video. On a limited data plan, turn on **Metered connection** in the Kodi add-on settings to skip speed tests and bandwidth estimates. An automatic check can use up to 100 MB.
 - Messages your server's admin sends to what you're watching show over the video, as does the server's notice before a restart. The admin can also pause, resume or stop it from the server's dashboard.
 - Theme music on title pages.
+- Prerolls from a [NeXroll](https://github.com/JFLXCLOUD/NeXroll) server before a movie: studio intros, trailers and holiday or genre sequences, chosen by NeXroll's schedules and rules exactly as for its Jellyfin and Emby plugins. Turn on **Play prerolls before movies** under **Prerolls** in the Kodi add-on settings and enter your NeXroll address (and, optionally, an API key from its Connect page). Only a movie started from the beginning gets them: never an episode, a resume or a Watch Party. Stop during a preroll cancels the movie.
 
 **Watch Party** (where your Silo server offers it)
 - Join a party from the profile menu with its code or invite link, or rejoin your last one. Wait in the lobby and say you're ready, and watch in step with everyone. The host's play, pause and seek reach you; Back during the video offers Leave.

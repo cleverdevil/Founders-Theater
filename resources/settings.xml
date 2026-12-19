@@ -183,6 +183,31 @@
           <control type="spinner" format="string" />
         </setting>
       </group>
+      <group id="5" label="32123">
+        <setting id="prerolls" type="boolean" label="32124" help="32125">
+          <level>0</level>
+          <default>false</default>
+          <control type="toggle" />
+        </setting>
+        <setting id="nexroll_url" type="string" label="32126" help="32127">
+          <level>0</level>
+          <default />
+          <constraints><allowempty>true</allowempty></constraints>
+          <dependencies>
+            <dependency type="enable" setting="prerolls">true</dependency>
+          </dependencies>
+          <control type="edit" format="string"><heading>32126</heading></control>
+        </setting>
+        <setting id="nexroll_api_key" type="string" label="32128" help="32129">
+          <level>0</level>
+          <default />
+          <constraints><allowempty>true</allowempty></constraints>
+          <dependencies>
+            <dependency type="enable" setting="prerolls">true</dependency>
+          </dependencies>
+          <control type="edit" format="string"><heading>32128</heading><hidden>true</hidden></control>
+        </setting>
+      </group>
     </category>
     <category id="subtitles" label="32040">
       <group id="1">

@@ -252,6 +252,38 @@ class ApplicationFlowTests(unittest.TestCase):
             self.assertEqual(player.return_value.play.call_args.kwargs["start_position"], 0)
         self.app.client.item.assert_called_with("movie:1", file_id="file-a")
 
+    def test_nexroll_prerolls_play_before_a_movie_from_the_beginning_only(self):
+        self.app.client.item.return_value = movie_item()
+        options = dict(self.app.options(), prerolls=True, nexroll_url="http://nexroll.lan:9393")
+        with patch.object(self.app, "options", return_value=options), \
+                patch.object(application_module.prerolls, "run", return_value=True) as run, \
+                patch.object(application_module, "PlaybackController") as player:
+            self.app.play(movie_item(), resume=False)
+            run.assert_called_once()
+            self.assertEqual(run.call_args.args[1]["content_id"], "movie:1")
+            player.return_value.play.assert_called_once()
+            run.reset_mock()
+            self.app.play(movie_item(), resume=True)
+            run.assert_not_called()
+            self.assertEqual(player.return_value.play.call_count, 2)
+
+    def test_stop_during_prerolls_cancels_the_movie(self):
+        self.app.client.item.return_value = movie_item()
+        options = dict(self.app.options(), prerolls=True, nexroll_url="http://nexroll.lan:9393")
+        with patch.object(self.app, "options", return_value=options), \
+                patch.object(application_module.prerolls, "run", return_value=False), \
+                patch.object(application_module, "PlaybackController") as player:
+            self.assertEqual(self.app.play(movie_item(), resume=False), "file-a")
+        player.return_value.play.assert_not_called()
+
+    def test_prerolls_off_never_ask_nexroll(self):
+        self.app.client.item.return_value = movie_item()
+        with patch.object(application_module.prerolls, "run") as run, \
+                patch.object(application_module, "PlaybackController") as player:
+            self.app.play(movie_item(), resume=False)
+        run.assert_not_called()
+        player.return_value.play.assert_called_once()
+
     def test_playback_opens_the_control_socket_for_the_admins_messages(self):
         self.app.client.item.return_value = movie_item()
         with patch.object(application_module, "PlaybackController") as player:

@@ -38,11 +38,18 @@ DEFAULTS = {
     "confirm_exit": True,
     # The exit question without Quit Kodi, for Kodi-only systems such as OSMC.
     "hide_quit_kodi": False,
+    # NeXroll prerolls before movies (prerolls.py); the address and key are this device's.
+    "prerolls": False,
+    "nexroll_url": "",
+    "nexroll_api_key": "",
 }
 
 BOOLEANS = ("show_plot", "auto_next", "skip_prompts", "player_menu_key", "hide_spoilers", "stop_on_back",
             "online_tv_themes", "open_on_start", "open_on_any_screen", "confirm_exit",
-            "hide_quit_kodi", "metered_connection")
+            "hide_quit_kodi", "metered_connection", "prerolls")
+
+# Free-text settings, read as typed (trimmed).
+STRINGS = ("server_url", "nexroll_url", "nexroll_api_key")
 
 CHOICES = {
     "sign_in_method": ("code", "password"),
@@ -77,7 +84,8 @@ def _read(addon, name):
 def read_options(addon):
     """Return safe, typed preferences; unknown or missing values use defaults."""
     options = dict(DEFAULTS)
-    options["server_url"] = _read(addon, "server_url")
+    for name in STRINGS:
+        options[name] = _read(addon, name)
     for name, choices in CHOICES.items():
         value = _read(addon, name).lower()
         if value in choices:

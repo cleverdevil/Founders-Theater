@@ -16,7 +16,7 @@ from .auth import AuthController, DeviceAuthCancelled, DeviceAuthExpired, NATIVE
 from .media import (available_versions, default_version, format_time, is_multipart, matching_version,
                     resume_position, version_label, version_name)
 from .playback import PlaybackController
-from . import control_lane, media, present, svc_browse, track_prefs
+from . import control_lane, media, prerolls, present, svc_browse, track_prefs
 from .present import avatar_image, video_items
 from .settings import read_options
 from .storage import SessionStore, StorageError
@@ -948,8 +948,11 @@ class Application:
         if recovery:
             options["connection_reading"] = recovery.playback_starting()
         try:
-            controller.play(selected_item, start_position=start_position, file_id=file_id, options=options,
-                            exact_start=start_at is not None, transition=transition, **party_args)
+            # NeXroll prerolls play first, before Silo's session starts; Stop on one cancels the movie.
+            if not prerolls.wanted(options, selected_item, start_position, start_at, party, transition) \
+                    or prerolls.run(options, selected_item, self.addon.getAddonInfo("version")):
+                controller.play(selected_item, start_position=start_position, file_id=file_id, options=options,
+                                exact_start=start_at is not None, transition=transition, **party_args)
         finally:
             if recovery:
                 recovery.check()

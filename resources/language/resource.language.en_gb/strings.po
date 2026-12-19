@@ -456,3 +456,31 @@ msgstr ""
 msgctxt "#32122"
 msgid "Skip speed tests and bandwidth estimates on limited data plans. An automatic test can download up to 100 MB."
 msgstr ""
+
+msgctxt "#32123"
+msgid "Prerolls"
+msgstr ""
+
+msgctxt "#32124"
+msgid "Play prerolls before movies"
+msgstr ""
+
+msgctxt "#32125"
+msgid "Before a movie starts from the beginning, plays the intros and trailers your NeXroll server schedules for it. Episodes, resumes and Watch Parties never get prerolls. Stop during a preroll cancels the movie."
+msgstr ""
+
+msgctxt "#32126"
+msgid "NeXroll server address"
+msgstr ""
+
+msgctxt "#32127"
+msgid "The address of your NeXroll server, for example http://192.168.1.10:9393."
+msgstr ""
+
+msgctxt "#32128"
+msgid "NeXroll API key"
+msgstr ""
+
+msgctxt "#32129"
+msgid "Optional. With a key from NeXroll's Connect page, this device shows there as a connected client."
+msgstr ""
