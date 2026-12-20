@@ -87,39 +87,69 @@ class RequestTests(unittest.TestCase):
         self.assertEqual(prerolls.fetch(ON["nexroll_url"], MOVIE, opener=opener), [])
 
 
-class FakePlayer(prerolls.PrerollState):
-    """Plays a scripted outcome per preroll.
+class FakePlaylist:
+    def __init__(self):
+        self.items, self.position, self.cleared = [], -1, 0
 
-    "end", "stop" (after it started), "early_stop" (stopped while opening, so
-    nothing plays), "stale" (an earlier item's late stop while ours opens, then
-    ours plays to the end), "error" or "hang".
+    def clear(self):
+        self.items, self.position, self.cleared = [], -1, self.cleared + 1
+
+    def unshuffle(self):
+        pass
+
+    def add(self, url, listitem):
+        self.items.append(url)
+
+    def getposition(self):
+        return self.position
+
+
+class FakePlayer(prerolls.PrerollState):
+    """Plays a Kodi playlist with a scripted outcome per item, as Kodi reports it.
+
+    "end", "stop" (after it showed), "fail" (Kodi stops an item that cannot
+    open), "error", "early_stop" (stopped before Kodi announced the first
+    item, so nothing plays), "stale" (a late stop of what played before, then
+    the item ends) or "hang".
     """
 
     def __init__(self, outcomes):
-        self.outcomes, self.played, self.stops, self.playing = list(outcomes), [], 0, False
+        self.outcomes, self.played, self.starts, self.stops, self.playing = list(outcomes), [], [], 0, False
 
     def isPlaying(self):
         return self.playing
 
-    def play(self, url, listitem):
-        self.played.append(url)
-        outcome = self.outcomes.pop(0)
-        self.playing = outcome not in ("error", "early_stop")
-        if outcome == "error":
-            self.onPlayBackError()
-            return
-        if outcome in ("early_stop", "stale"):
-            self.onPlayBackStopped()
-            if outcome == "early_stop":
+    def play(self, playlist, startpos=0):
+        self.starts.append(startpos)
+        self.playing = True
+        for index in range(startpos, len(playlist.items)):
+            outcome = self.outcomes.pop(0)
+            if outcome in ("early_stop", "stale"):
+                self.onPlayBackStopped()
+                if outcome == "early_stop":
+                    self.playing = False
+                    return
+            playlist.position = index
+            self.played.append(playlist.items[index])
+            self.onPlayBackStarted()
+            if outcome in ("fail", "error"):
+                self.playing = False
+                (self.onPlayBackStopped if outcome == "fail" else self.onPlayBackError)()
                 return
-        if outcome == "hang":
-            return
-        self.onPlayBackStarted()
-        self.onAVStarted()
-        (self.onPlayBackStopped if outcome == "stop" else self.onPlayBackEnded)()
+            if outcome == "hang":
+                return
+            self.onAVStarted()
+            if outcome == "stop":
+                self.playing = False
+                self.onPlayBackStopped()
+                return
+            playlist.position = index + 1 if index + 1 < len(playlist.items) else -1
+            self.onPlayBackEnded()
+        self.playing = False
 
     def stop(self):
         self.stops += 1
+        self.playing = False
         self.onPlayBackStopped()
 
 
@@ -145,30 +175,62 @@ ROLLS = [("Studio", "http://n/1"), ("Dolby", "http://n/2"), ("Trailer", "http://
 
 
 class PlayTests(unittest.TestCase):
-    def play(self, player, monitor=None):
-        return prerolls.play(ROLLS, player, monitor or Monitor(), lambda name, url: name, log=MagicMock(),
-                             clock=Clock())
+    def play(self, player, monitor=None, there=False):
+        self.playlist, self.log, self.checked = FakePlaylist(), MagicMock(), []
 
-    def test_every_preroll_plays_in_order(self):
+        def reachable(url):
+            self.checked.append(url)
+            return there
+
+        return prerolls.play(ROLLS, player, monitor or Monitor(), self.playlist, lambda name, url: name,
+                             log=self.log, clock=Clock(), reachable=reachable)
+
+    def events(self):
+        return [call.args[0] for call in self.log.call_args_list]
+
+    def test_every_preroll_plays_in_order_from_one_playlist(self):
         player = FakePlayer(["end", "end", "end"])
         self.assertEqual(self.play(player), "done")
         self.assertEqual(player.played, [url for _name, url in ROLLS])
+        self.assertEqual(player.starts, [0])
+        self.assertEqual(self.playlist.cleared, 2)  # Before and after: nothing queued for the movie.
 
     def test_stop_on_a_preroll_stops_the_rest_and_the_movie(self):
-        player = FakePlayer(["end", "stop", "end"])
+        player = FakePlayer(["end", "stop"])
         self.assertEqual(self.play(player), "stopped")
         self.assertEqual(len(player.played), 2)
+        self.assertEqual(self.checked, [])
 
-    def test_a_preroll_that_fails_or_never_starts_is_skipped(self):
-        player = FakePlayer(["error", "hang", "end"])
+    def test_a_preroll_that_cannot_open_is_skipped(self):
+        for failure in ("fail", "error"):
+            player = FakePlayer(["end", failure, "end"])
+            self.assertEqual(self.play(player), "done")
+            self.assertEqual(player.starts, [0, 2])
+            self.assertEqual(self.checked, ["http://n/2"])
+            self.assertIn("preroll_failed", self.events())
+
+    def test_a_stop_as_a_preroll_opens_is_the_viewer_when_it_is_there(self):
+        player = FakePlayer(["end", "fail", "end"])
+        self.assertEqual(self.play(player, there=True), "stopped")
+        self.assertEqual(player.starts, [0])
+
+    def test_stop_while_the_first_preroll_opens_stops_the_rest_and_the_movie(self):
+        player = FakePlayer(["early_stop"])
+        self.assertEqual(self.play(player, there=True), "stopped")
+        self.assertEqual(self.checked, ["http://n/1"])
+
+    def test_a_first_preroll_that_cannot_open_before_kodi_announces_it_is_skipped(self):
+        player = FakePlayer(["early_stop", "end", "end"])
         self.assertEqual(self.play(player), "done")
-        self.assertEqual(len(player.played), 3)
-        self.assertEqual(player.stops, 1)
+        self.assertEqual(player.starts, [0, 1])
 
-    def test_stop_while_a_preroll_opens_stops_the_rest_and_the_movie(self):
-        player = FakePlayer(["early_stop", "end"])
-        self.assertEqual(self.play(player), "stopped")
-        self.assertEqual(len(player.played), 1)
+    def test_a_preroll_that_never_starts_ends_the_prerolls(self):
+        player = FakePlayer(["end", "hang"])
+        self.assertEqual(self.play(player), "done")
+        self.assertEqual(player.stops, 1)
+        self.assertEqual(len(player.played), 2)
+        self.assertIn("preroll_timeout", self.events())
+        self.assertEqual(self.playlist.cleared, 2)
 
     def test_a_late_stop_from_what_played_before_does_not_stop_ours(self):
         player = FakePlayer(["stale", "end", "end"])
@@ -176,18 +238,63 @@ class PlayTests(unittest.TestCase):
         self.assertEqual(len(player.played), 3)
 
     def test_kodi_exiting_aborts(self):
-        self.assertEqual(self.play(FakePlayer(["hang"] * 3), Monitor(abort_after=2)), "aborted")
+        self.assertEqual(self.play(FakePlayer(["hang"]), Monitor(abort_after=2)), "aborted")
 
     def test_a_late_end_of_what_played_before_is_not_ours(self):
+        playlist = FakePlaylist()
         player = FakePlayer([])
-        player.reset()
+        player.reset(playlist)
         player.onPlayBackEnded()
         player.onPlayBackStopped()
         self.assertFalse(player.finished)
+        playlist.position = 0
+        player.onPlayBackStarted()
         player.onAVStarted()
+        playlist.position = -1
         player.onPlayBackEnded()
         self.assertTrue(player.finished)
         self.assertFalse(player.stopped)
+
+    def test_a_late_stop_is_forgotten_once_ours_starts(self):
+        player = FakePlayer([])
+        player.reset(FakePlaylist())
+        player.onPlayBackStopped()
+        self.assertTrue(player.early_stop)
+        player.onPlayBackStarted()
+        self.assertFalse(player.early_stop)
+
+    def test_a_playlist_that_wraps_around_counts_as_finished(self):
+        playlist = FakePlaylist()
+        player = FakePlayer([])
+        player.reset(playlist)
+        playlist.position = 1
+        player.onPlayBackStarted()
+        player.onAVStarted()
+        playlist.position = 0
+        player.onPlayBackEnded()
+        self.assertTrue(player.finished)
+
+
+class ReachableTests(unittest.TestCase):
+    def opener(self, status=None, error=None):
+        response = MagicMock(status=status)
+        response.__enter__.return_value = response
+        opener = MagicMock()
+        if error:
+            opener.open.side_effect = error
+        else:
+            opener.open.return_value = response
+        return opener
+
+    def test_reachable_asks_for_one_byte(self):
+        opener = self.opener(206)
+        self.assertTrue(prerolls.reachable("http://n/1", opener=opener))
+        request = opener.open.call_args.args[0]
+        self.assertEqual(request.get_header("Range"), "bytes=0-0")
+
+    def test_missing_or_unreachable_is_not_reachable(self):
+        self.assertFalse(prerolls.reachable("http://n/1", opener=self.opener(error=OSError("refused"))))
+        self.assertFalse(prerolls.reachable("http://n/1", opener=self.opener(404)))
 
 
 if __name__ == "__main__":
