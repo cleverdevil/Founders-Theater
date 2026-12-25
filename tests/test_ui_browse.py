@@ -598,6 +598,8 @@ class PersonalTests(unittest.TestCase):
         window.onAction(Action(DOWN))
         self.assertEqual(client.calls[-1][2], {"limit": 14, "cursor": "c2"})
         self.assertEqual(len(window.items), 15)
+        # Kodi selects the first item when a page is added; the viewer stays where they were.
+        window.getControl(ui_browse.GRID).selectItem.assert_called_with(5)
         window.onAction(Action(DOWN))  # No cursor left.
         self.assertEqual(len(client.calls), 2)
         window.getControl(ui_browse.GRID).getSelectedPosition.return_value = 3
@@ -889,6 +891,52 @@ class SkinTests(unittest.TestCase):
             sys.path.pop(0)
         for name, build in skin_browse.WINDOWS.items():
             self.assertEqual((SKIN / "1080i" / name).read_text(encoding="utf-8"), build(), name)
+
+
+class KodiList:
+    """A list control that behaves like Kodi's: adding items selects the first one."""
+
+    def __init__(self, size=0, selected=-1):
+        self.size, self.selected, self.calls = size, selected, []
+
+    def getSelectedPosition(self):
+        return self.selected
+
+    def addItems(self, items):
+        self.calls.append(("addItems", len(items)))
+        self.size += len(items)
+        self.selected = 0
+
+    def selectItem(self, position):
+        self.calls.append(("selectItem", position))
+        self.selected = position
+
+
+class AppendItemsTests(unittest.TestCase):
+    def test_a_page_keeps_the_viewer_on_their_item(self):
+        grid = KodiList(size=50, selected=43)
+        ui_browse.append_items(grid, ["card"] * 50)
+        self.assertEqual(grid.calls, [("addItems", 50), ("selectItem", 43)])
+        self.assertEqual((grid.size, grid.selected), (100, 43))
+
+    def test_first_page_and_first_item_are_left_to_kodi(self):
+        empty = KodiList()
+        ui_browse.append_items(empty, ["card"] * 3)
+        self.assertEqual(empty.calls, [("addItems", 3)])
+        top = KodiList(size=5, selected=0)
+        ui_browse.append_items(top, ["card"])
+        self.assertEqual(top.calls, [("addItems", 1)])
+
+    def test_an_empty_page_changes_nothing(self):
+        grid = KodiList(size=10, selected=9)
+        ui_browse.append_items(grid, [])
+        self.assertEqual(grid.calls, [])
+
+    def test_a_closed_window_still_gets_its_items(self):
+        grid = KodiList(size=10)
+        grid.getSelectedPosition = MagicMock(side_effect=RuntimeError("window closed"))
+        ui_browse.append_items(grid, ["card"])
+        self.assertEqual(grid.calls, [("addItems", 1)])
 
 
 if __name__ == "__main__":

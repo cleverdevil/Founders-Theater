@@ -10,8 +10,8 @@ from . import catalog_controls as controls, inbox, live_home, present, svc_boxse
 from .catalog_controls import SORTS, active_facets, filter_groups
 from .media import resume_position
 from .ui_common import (ACTION_DOWN, ACTION_LEFT, ACTION_MOUSE_MOVE, ACTION_RIGHT, ACTION_UP, BACK_ACTIONS,
-                        CONTEXT_ACTIONS, Debouncer, WindowReads, box_set_list_item, card_list_item, card_menu, collection_list_item,
-                        search_heading, set_properties, update_card)
+                        CONTEXT_ACTIONS, Debouncer, WindowReads, append_items, box_set_list_item, card_list_item,
+                        card_menu, collection_list_item, search_heading, set_properties, update_card)
 
 # Control ids; scripts/skin_home.py writes the matching SiloHome.xml.
 TOP_BAR, TAB_CLUSTER, SEARCH_BUTTON, AVATAR = 200, 202, 201, 230
@@ -934,8 +934,9 @@ class HomeWindow(xbmcgui.WindowXML):
     def append_page(self, response, lead=()):
         items = [dict(found, type=BOX_SET) for found in lead] + present.video_items(response.get("items"))
         self.grid_items.extend(items)
-        self.getControl(GRID).addItems([box_set_list_item(item, self.application.image) if item["type"] == BOX_SET
-                                        else card_list_item(item, self.card_image) for item in items])
+        append_items(self.getControl(GRID), [box_set_list_item(item, self.application.image)
+                                             if item["type"] == BOX_SET else card_list_item(item, self.card_image)
+                                             for item in items])
         self.cursor = response.get("next_cursor") or None
         if self.tab in TAB_KINDS:
             self.setProperty("silo.total", total_text(response.get("total")))

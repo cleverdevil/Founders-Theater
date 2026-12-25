@@ -165,6 +165,24 @@ def update_card(control, position, item, image):
         pass
 
 
+def append_items(control, items):
+    """Add the next page to a list the viewer may be scrolling, keeping their place.
+
+    Kodi's ``ControlList.addItems`` rebinds the whole container and selects its first item,
+    so without this every page that arrives while the viewer moves through a long grid or
+    row throws them back to the start.
+    """
+    if not items:
+        return
+    try:
+        position = control.getSelectedPosition()
+    except RuntimeError:
+        position = -1
+    control.addItems(items)
+    if isinstance(position, int) and position > 0:
+        control.selectItem(position)
+
+
 def set_properties(window, values):
     for key, value in values.items():
         window.setProperty(key, "" if value is None else str(value))

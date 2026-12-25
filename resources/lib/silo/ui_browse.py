@@ -15,7 +15,7 @@ import xbmcgui
 from . import catalog_controls as controls, media, present, svc_browse, svc_personal, svc_shuffle
 from .present import count_text
 from .ui_common import (ACTION_DOWN, ACTION_LEFT, ACTION_RIGHT, ACTION_UP, BACK_ACTIONS, CONTEXT_ACTIONS,
-                        Debouncer, WindowReads, background_client,
+                        Debouncer, WindowReads, append_items, background_client,
                         card_list_item, card_menu, collection_list_item, set_properties, update_card)
 
 SCREEN_WIDTH = 1920
@@ -449,7 +449,7 @@ class RowsWindow(BrowseWindow):
             if page:
                 items = prepare(self.application, page.get("items"))
                 row["items"].extend(items)
-                control.addItems(self.list_items(row, items))
+                append_items(control, self.list_items(row, items))
                 row["cursor"] = page.get("next_cursor") or None
 
         self.pages.submit(self.application, lambda app: row["fetch"](cursor), append)
@@ -822,7 +822,7 @@ class GridWindow(BrowseWindow):
         if self.kind != "collection":
             items = [media.in_library(item, self.library_id) for item in prepare(self.application, items)]
         self.items.extend(items)
-        self.getControl(GRID).addItems(self.list_items(items))
+        append_items(self.getControl(GRID), self.list_items(items))
         self.cursor = page.get("next_cursor") or None
         if self.heading and self.kind != "collection" and not self.meta and isinstance(page.get("total"), int):
             self.setProperty("silo.meta", count_text(page["total"]))

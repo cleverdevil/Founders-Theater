@@ -492,6 +492,7 @@ class LibraryTests(unittest.TestCase):
         window.application.browse.assert_called_with({"type": "movie", "sort": "title"}, "next")
         self.assertEqual(len(window.grid_items), 35)
         self.assertEqual(len(grid.addItems.call_args.args[0]), 5)
+        grid.selectItem.assert_called_with(18)  # Kodi jumps to the top on addItems; stay put.
         window.onAction(Action(DOWN))
         self.assertEqual(window.application.browse.call_count, 2)
 
